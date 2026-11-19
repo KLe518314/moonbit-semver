@@ -1,0 +1,59 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "suncoke/semver"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn check(String, String) -> Result[Bool, String]
+
+pub fn compare(Version, Version) -> Int32
+
+pub fn max_satisfying(Array[Version], Range) -> Version?
+
+pub fn parse(String) -> Result[Version, String]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub enum CompOp {
+  OpEq
+  OpGt
+  OpGte
+  OpLt
+  OpLte
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Comparator {
+  op : CompOp
+  version : Version
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Range {
+  sets : Array[Array[Comparator]]
+}
+pub fn Range::parse(String) -> Result[Self, String]
+pub fn Range::satisfies(Self, Version) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub struct Version {
+  major : Int32
+  minor : Int32
+  patch : Int32
+  prerelease : Array[String]
+  build : Array[String]
+}
+pub fn Version::gt(Self, Self) -> Bool
+pub fn Version::is_prerelease(Self) -> Bool
+pub fn Version::lt(Self, Self) -> Bool
+pub fn Version::new(Int32, Int32, Int32) -> Self
+pub fn Version::to_string(Self) -> String
+pub impl Compare for Version
+
+// Type aliases
+
+// Traits

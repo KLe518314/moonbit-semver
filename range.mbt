@@ -1,0 +1,435 @@
+// npm-style version ranges for MoonBit.
+//
+// A range is a `||`-separated union of comparator sets; a version
+// satisfies the range when it satisfies every comparator of at least
+// one set. Partial versions, wildcards, caret/tilde ranges and hyphen
+// ranges are desugared into primitive comparators at parse time,
+// following node-semver semantics — including its pre-release rule:
+// a pre-release version only matches a set when some comparator in
+// that set names a pre-release with the same major.minor.patch.
+
+///|
+#derive(Eq, Debug)
+pub enum CompOp {
+  OpEq
+  OpGt
+  OpGte
+  OpLt
+  OpLte
+}
+
+///|
+/// One primitive comparison against a fixed version,
+/// e.g. `>=1.2.0`.
+#derive(Eq, Debug)
+pub struct Comparator {
+  op : CompOp
+  version : Version
+}
+
+///|
+/// A parsed range: a union of comparator sets.
+#derive(Eq, Debug)
+pub struct Range {
+  sets : Array[Array[Comparator]]
+}
+
+///|
+fn cmp(op : CompOp, v : Version) -> Comparator {
+  Comparator::{ op, version: v, }
+}
+
+///|
+fn ver(major : Int32, minor : Int32, patch : Int32) -> Version {
+  Version::{ major, minor, patch, prerelease: [], build: [], }
+}
+
+///|
+fn ver_pre(
+  major : Int32,
+  minor : Int32,
+  patch : Int32,
+  pre : Array[String],
+) -> Version {
+  Version::{ major, minor, patch, prerelease: pre, build: [], }
+}
+
+///|
+/// The comparator prefix of one token: `>=`, `^`, bare version, ...
+priv enum CmpKind {
+  KPlain
+  KGt
+  KGte
+  KLt
+  KLte
+  KCaret
+  KTilde
+}
+
+///|
+/// Split a comparator token into its kind and version text.
+fn split_token(token : String) -> (CmpKind, String) {
+  let n = token.length()
+  if n >= 2 {
+    let two = token.unsafe_substring(start=0, end=2)
+    if two == ">=" {
+      return (KGte, token.unsafe_substring(start=2, end=n))
+    }
+    if two == "<=" {
+      return (KLte, token.unsafe_substring(start=2, end=n))
+    }
+  }
+  if n >= 1 {
+    match token[0] {
+      '>' => (KGt, token.unsafe_substring(start=1, end=n))
+      '<' => (KLt, token.unsafe_substring(start=1, end=n))
+      '=' => (KPlain, token.unsafe_substring(start=1, end=n))
+      '^' => (KCaret, token.unsafe_substring(start=1, end=n))
+      '~' => (KTilde, token.unsafe_substring(start=1, end=n))
+      _ => (KPlain, token)
+    }
+  } else {
+    (KPlain, token)
+  }
+}
+
+///|
+/// A partially specified version from a range: each component may be
+/// missing or a wildcard (`x`, `X`, `*`), represented as `None`.
+priv struct Partial {
+  major : Int32?
+  minor : Int32?
+  patch : Int32?
+  prerelease : Array[String]
+}
+
+///|
+fn parse_component(s : String) -> Result[Int32?, String] {
+  if s == "x" || s == "X" || s == "*" {
+    Ok(None)
+  } else {
+    match parse_core_number(s) {
+      Some(n) => Ok(Some(n))
+      None => Err("invalid version component in range: " + s)
+    }
+  }
+}
+
+///|
+fn parse_partial(text : String) -> Result[Partial, String] {
+  // Build metadata in a range is ignored, as in node-semver.
+  let no_build = split_str(text, "+")[0]
+  let dash = index_of_char(no_build, '-')
+  let (core_str, prerelease) = match dash {
+    Some(i) => {
+      let pre_str = no_build.unsafe_substring(
+        start=i + 1,
+        end=no_build.length(),
+      )
+
+      match valid_id_list(pre_str, true) {
+        Some(ids) => (no_build.unsafe_substring(start=0, end=i), ids)
+        None => return Err("invalid pre-release in range: " + pre_str)
+      }
+    }
+    None => (no_build, [])
+  }
+  let parts = split_str(core_str, ".")
+  if parts.length() > 3 {
+    return Err("too many components in range version: " + text)
+  }
+  let comps : Array[Int32?] = []
+  let mut wildcard_seen = false
+  for part in parts {
+    if wildcard_seen {
+      comps.push(None)
+    } else {
+      match parse_component(part) {
+        Ok(Some(n)) => comps.push(Some(n))
+        Ok(None) => {
+          wildcard_seen = true
+          comps.push(None)
+        }
+        Err(e) => return Err(e)
+      }
+    }
+  }
+  while comps.length() < 3 {
+    comps.push(None)
+  }
+  Ok(Partial::{ major: comps[0], minor: comps[1], patch: comps[2], prerelease, })
+}
+
+///|
+/// The lowest version a partial can denote: missing components are 0,
+/// and a full partial keeps its pre-release.
+fn low_bound(p : Partial) -> Version {
+  match (p.major, p.minor, p.patch) {
+    (Some(a), Some(b), Some(c)) => ver_pre(a, b, c, p.prerelease)
+    (Some(a), Some(b), _) => ver(a, b, 0)
+    (Some(a), _, _) => ver(a, 0, 0)
+    _ => ver(0, 0, 0)
+  }
+}
+
+///|
+/// Desugar one comparator token into primitive comparators,
+/// following node-semver's rules for partial versions.
+fn desugar_token(token : String) -> Result[Array[Comparator], String] {
+  let (kind, text) = split_token(token)
+  let p = match parse_partial(text) {
+    Ok(p) => p
+    Err(e) => return Err(e)
+  }
+  let out : Array[Comparator] = []
+  match kind {
+    KPlain =>
+      match (p.major, p.minor, p.patch) {
+        (Some(a), Some(b), Some(c)) =>
+          out.push(cmp(OpEq, ver_pre(a, b, c, p.prerelease)))
+        (Some(a), Some(b), None) => {
+          out.push(cmp(OpGte, ver(a, b, 0)))
+          out.push(cmp(OpLt, ver(a, b + 1, 0)))
+        }
+        (Some(a), None, _) => {
+          out.push(cmp(OpGte, ver(a, 0, 0)))
+          out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+        }
+        _ => ()
+      }
+    KGt =>
+      match (p.major, p.minor, p.patch) {
+        (Some(a), Some(b), Some(c)) =>
+          out.push(cmp(OpGt, ver_pre(a, b, c, p.prerelease)))
+        (Some(a), Some(b), None) => out.push(cmp(OpGte, ver(a, b + 1, 0)))
+        (Some(a), None, _) => out.push(cmp(OpGte, ver(a + 1, 0, 0)))
+        _ => ()
+      }
+    KGte =>
+      match p.major {
+        Some(_) => out.push(cmp(OpGte, low_bound(p)))
+        None => ()
+      }
+    KLt =>
+      match (p.major, p.minor, p.patch) {
+        (Some(a), Some(b), Some(c)) =>
+          out.push(cmp(OpLt, ver_pre(a, b, c, p.prerelease)))
+        (Some(a), Some(b), None) => out.push(cmp(OpLt, ver(a, b, 0)))
+        (Some(a), None, _) => out.push(cmp(OpLt, ver(a, 0, 0)))
+        // `<*` matches nothing: nothing is below 0.0.0-0.
+        _ => out.push(cmp(OpLt, ver_pre(0, 0, 0, ["0"])))
+      }
+    KLte =>
+      match (p.major, p.minor, p.patch) {
+        (Some(a), Some(b), Some(c)) =>
+          out.push(cmp(OpLte, ver_pre(a, b, c, p.prerelease)))
+        (Some(a), Some(b), None) => out.push(cmp(OpLt, ver(a, b + 1, 0)))
+        (Some(a), None, _) => out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+        _ => ()
+      }
+    KCaret =>
+      match (p.major, p.minor, p.patch) {
+        (Some(a), Some(b), Some(c)) => {
+          out.push(cmp(OpGte, ver_pre(a, b, c, p.prerelease)))
+          if a > 0 {
+            out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+          } else if b > 0 {
+            out.push(cmp(OpLt, ver(0, b + 1, 0)))
+          } else {
+            out.push(cmp(OpLt, ver(0, 0, c + 1)))
+          }
+        }
+        (Some(a), Some(b), None) => {
+          out.push(cmp(OpGte, ver(a, b, 0)))
+          if a == 0 {
+            out.push(cmp(OpLt, ver(0, b + 1, 0)))
+          } else {
+            out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+          }
+        }
+        (Some(a), None, _) => {
+          out.push(cmp(OpGte, ver(a, 0, 0)))
+          out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+        }
+        _ => ()
+      }
+    KTilde =>
+      match (p.major, p.minor, p.patch) {
+        (Some(a), Some(b), Some(c)) => {
+          out.push(cmp(OpGte, ver_pre(a, b, c, p.prerelease)))
+          out.push(cmp(OpLt, ver(a, b + 1, 0)))
+        }
+        (Some(a), Some(b), None) => {
+          out.push(cmp(OpGte, ver(a, b, 0)))
+          out.push(cmp(OpLt, ver(a, b + 1, 0)))
+        }
+        (Some(a), None, _) => {
+          out.push(cmp(OpGte, ver(a, 0, 0)))
+          out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+        }
+        _ => ()
+      }
+  }
+  Ok(out)
+}
+
+///|
+/// Desugar a hyphen range `A - B` (node-semver semantics):
+/// `1.2.3 - 2.3` means `>=1.2.3 <2.4.0`.
+fn desugar_hyphen(
+  from_text : String,
+  to_text : String,
+) -> Result[Array[Comparator], String] {
+  let from = match parse_partial(from_text) {
+    Ok(p) => p
+    Err(e) => return Err(e)
+  }
+  let to = match parse_partial(to_text) {
+    Ok(p) => p
+    Err(e) => return Err(e)
+  }
+  let out : Array[Comparator] = []
+  match from.major {
+    Some(_) => out.push(cmp(OpGte, low_bound(from)))
+    None => ()
+  }
+  match (to.major, to.minor, to.patch) {
+    (Some(a), Some(b), Some(c)) =>
+      out.push(cmp(OpLte, ver_pre(a, b, c, to.prerelease)))
+    (Some(a), Some(b), None) => out.push(cmp(OpLt, ver(a, b + 1, 0)))
+    (Some(a), None, _) => out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+    _ => ()
+  }
+  Ok(out)
+}
+
+///|
+/// Parse one comparator set: either a hyphen range or a
+/// whitespace-separated list of comparators (logical AND).
+fn parse_set(set_str : String) -> Result[Array[Comparator], String] {
+  let trimmed = set_str.trim().to_owned()
+  if trimmed.length() == 0 {
+    return Ok([])
+  }
+  let hyphen_parts = split_str(trimmed, " - ")
+  if hyphen_parts.length() == 2 {
+    return desugar_hyphen(
+      hyphen_parts[0].trim().to_owned(),
+      hyphen_parts[1].trim().to_owned(),
+    )
+  }
+  if hyphen_parts.length() > 2 {
+    return Err("malformed hyphen range: " + trimmed)
+  }
+  let out : Array[Comparator] = []
+  for token in split_str(trimmed, " ") {
+    if token.length() == 0 {
+      continue
+    }
+    match desugar_token(token) {
+      Ok(cs) =>
+        for c in cs {
+          out.push(c)
+        }
+      Err(e) => return Err(e)
+    }
+  }
+  Ok(out)
+}
+
+///|
+/// Parse a range string such as `^1.2.0 || ~2.3.0`,
+/// `1.2.3 - 2.3.4`, or `>=1.0.0 <2.0.0`.
+pub fn Range::parse(input : String) -> Result[Range, String] {
+  let sets : Array[Array[Comparator]] = []
+  for set_str in split_str(input, "||") {
+    match parse_set(set_str) {
+      Ok(set) => sets.push(set)
+      Err(e) => return Err(e)
+    }
+  }
+  if sets.length() == 0 {
+    sets.push([])
+  }
+  Ok(Range::{ sets, })
+}
+
+///|
+fn comparator_test(c : Comparator, v : Version) -> Bool {
+  let ord = compare(v, c.version)
+  match c.op {
+    OpEq => ord == 0
+    OpGt => ord > 0
+    OpGte => ord >= 0
+    OpLt => ord < 0
+    OpLte => ord <= 0
+  }
+}
+
+///|
+fn set_satisfies(set : Array[Comparator], v : Version) -> Bool {
+  for c in set {
+    if !comparator_test(c, v) {
+      return false
+    }
+  }
+  // node-semver pre-release rule: a pre-release version is admitted
+  // only if some comparator in the set names a pre-release with the
+  // same major.minor.patch tuple.
+  if v.prerelease.length() > 0 {
+    let mut admitted = false
+    for c in set {
+      if c.version.prerelease.length() > 0 &&
+        c.version.major == v.major &&
+        c.version.minor == v.minor &&
+        c.version.patch == v.patch {
+        admitted = true
+      }
+    }
+    if !admitted {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Whether `v` satisfies this range.
+pub fn Range::satisfies(self : Range, v : Version) -> Bool {
+  for set in self.sets {
+    if set_satisfies(set, v) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Convenience: parse both strings and test satisfaction in one call.
+pub fn check(version : String, range : String) -> Result[Bool, String] {
+  let v = match parse(version) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let r = match Range::parse(range) {
+    Ok(r) => r
+    Err(e) => return Err(e)
+  }
+  Ok(r.satisfies(v))
+}
+
+///|
+/// The highest version (by SemVer precedence) in `versions` that
+/// satisfies `range`, if any.
+pub fn max_satisfying(versions : Array[Version], range : Range) -> Version? {
+  let mut best : Version? = None
+  for v in versions {
+    if range.satisfies(v) {
+      match best {
+        None => best = Some(v)
+        Some(b) => if compare(v, b) > 0 { best = Some(v) }
+      }
+    }
+  }
+  best
+}

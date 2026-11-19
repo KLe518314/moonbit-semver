@@ -1,0 +1,189 @@
+// Blackbox tests: exercise the public API of @semver only.
+
+///|
+fn must_parse(s : String) -> @semver.Version {
+  match @semver.parse(s) {
+    Ok(v) => v
+    Err(e) => abort("parse(\{s}) unexpectedly failed: \{e}")
+  }
+}
+
+///|
+fn must_check(version : String, range : String) -> Bool {
+  match @semver.check(version, range) {
+    Ok(b) => b
+    Err(e) => abort("check(\{version}, \{range}) failed: \{e}")
+  }
+}
+
+///|
+test "parse plain release and roundtrip" {
+  let v = must_parse("1.2.3")
+  assert_eq(v.major, 1)
+  assert_eq(v.minor, 2)
+  assert_eq(v.patch, 3)
+  assert_true(!v.is_prerelease())
+  assert_eq(v.to_string(), "1.2.3")
+}
+
+///|
+test "parse pre-release and build metadata" {
+  let v = must_parse("1.0.0-rc.1+build.5")
+  assert_true(v.is_prerelease())
+  assert_eq(v.prerelease, ["rc", "1"])
+  assert_eq(v.build, ["build", "5"])
+  assert_eq(v.to_string(), "1.0.0-rc.1+build.5")
+}
+
+///|
+test "parse rejects invalid versions" {
+  let invalid = [
+    "", "1.2", "1.2.3.4", "v1.2.3", "1.02.3", "01.2.3", "1.2.x", "1.2.3-", "1.2.3-01",
+    "1.2.3-alpha..1", "1.2.3+", "1.2.3-alpha_1", "a.b.c",
+  ]
+  for s in invalid {
+    match @semver.parse(s) {
+      Ok(v) => abort("parse(\{s}) should fail but gave \{v.to_string()}")
+      Err(_) => ()
+    }
+  }
+}
+
+///|
+test "precedence chain from semver.org item 11" {
+  // 1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-alpha.beta < 1.0.0-beta
+  //   < 1.0.0-beta.2 < 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0
+  let chain = [
+    "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2",
+    "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0",
+  ]
+  for i in 0..<(chain.length() - 1) {
+    let a = must_parse(chain[i])
+    let b = must_parse(chain[i + 1])
+    assert_true(@semver.compare(a, b) < 0)
+    assert_true(b.gt(a))
+    assert_true(a.lt(b))
+  }
+}
+
+///|
+test "precedence compares core numerically, build ignored" {
+  assert_true(@semver.compare(must_parse("1.10.0"), must_parse("1.9.9")) > 0)
+  assert_true(@semver.compare(must_parse("2.0.0"), must_parse("10.0.0")) < 0)
+  let a = must_parse("1.0.0+build.1")
+  let b = must_parse("1.0.0+build.2")
+  assert_eq(@semver.compare(a, b), 0)
+  assert_true(a != b) // build metadata still distinguishes the values
+}
+
+///|
+test "caret ranges" {
+  assert_true(must_check("1.2.3", "^1.2.0"))
+  assert_true(must_check("1.9.9", "^1.2.0"))
+  assert_true(!must_check("2.0.0", "^1.2.0"))
+  assert_true(!must_check("1.2.0", "^1.2.3"))
+  assert_true(must_check("0.2.4", "^0.2.3"))
+  assert_true(!must_check("0.3.0", "^0.2.3"))
+  assert_true(must_check("0.0.3", "^0.0.3"))
+  assert_true(!must_check("0.0.4", "^0.0.3"))
+  assert_true(must_check("1.5.0", "^1"))
+  assert_true(!must_check("2.0.0", "^1"))
+}
+
+///|
+test "tilde ranges" {
+  assert_true(must_check("1.2.9", "~1.2.3"))
+  assert_true(!must_check("1.3.0", "~1.2.3"))
+  assert_true(must_check("1.2.0", "~1.2"))
+  assert_true(!must_check("1.3.0", "~1.2"))
+  assert_true(must_check("1.9.0", "~1"))
+  assert_true(!must_check("2.0.0", "~1"))
+}
+
+///|
+test "wildcards and partial versions" {
+  assert_true(must_check("1.2.7", "1.2.x"))
+  assert_true(!must_check("1.3.0", "1.2.x"))
+  assert_true(must_check("1.8.0", "1.x"))
+  assert_true(!must_check("2.0.0", "1.x"))
+  assert_true(must_check("5.6.7", "*"))
+  assert_true(must_check("1.2.3", "1.2"))
+  assert_true(!must_check("1.3.0", "1.2"))
+  assert_true(must_check("1.2.3", "=1.2.3"))
+  assert_true(!must_check("1.2.4", "=1.2.3"))
+}
+
+///|
+test "comparison operators and AND sets" {
+  assert_true(must_check("1.5.0", ">=1.0.0 <2.0.0"))
+  assert_true(!must_check("2.0.0", ">=1.0.0 <2.0.0"))
+  assert_true(!must_check("0.9.0", ">=1.0.0 <2.0.0"))
+  assert_true(must_check("1.3.0", ">1.2"))
+  assert_true(!must_check("1.2.9", ">1.2"))
+  assert_true(must_check("1.2.9", "<=1.2"))
+  assert_true(!must_check("1.3.0", "<=1.2"))
+}
+
+///|
+test "hyphen ranges" {
+  assert_true(must_check("1.2.3", "1.2.3 - 2.3.4"))
+  assert_true(must_check("2.3.4", "1.2.3 - 2.3.4"))
+  assert_true(!must_check("2.3.5", "1.2.3 - 2.3.4"))
+  assert_true(!must_check("1.2.2", "1.2.3 - 2.3.4"))
+  assert_true(must_check("2.3.9", "1.2 - 2.3"))
+  assert_true(!must_check("2.4.0", "1.2 - 2.3"))
+}
+
+///|
+test "union ranges" {
+  assert_true(must_check("1.5.0", "^1.0.0 || ^2.0.0"))
+  assert_true(must_check("2.5.0", "^1.0.0 || ^2.0.0"))
+  assert_true(!must_check("3.0.0", "^1.0.0 || ^2.0.0"))
+  assert_true(!must_check("0.9.0", "^1.0.0 || ^2.0.0"))
+}
+
+///|
+test "pre-release admission rule (node-semver)" {
+  // A bare release range does not admit pre-releases.
+  assert_true(!must_check("1.2.3-beta", "^1.2.0"))
+  assert_true(!must_check("1.2.3-beta", "*"))
+  // A comparator naming a pre-release of the same tuple admits it.
+  assert_true(must_check("1.2.3-beta", ">=1.2.3-alpha"))
+  assert_true(must_check("1.2.3-rc.1", "1.2.3-rc.1"))
+  // ...but not pre-releases of a different tuple.
+  assert_true(!must_check("1.2.4-beta", ">=1.2.3-alpha"))
+  assert_true(must_check("1.2.3-beta", "^1.2.3-alpha"))
+}
+
+///|
+test "max_satisfying picks highest matching release" {
+  let versions = [
+    must_parse("1.2.3"),
+    must_parse("1.4.0"),
+    must_parse("1.5.0-beta"),
+    must_parse("2.0.0"),
+  ]
+  let range = match @semver.Range::parse("^1.0.0") {
+    Ok(r) => r
+    Err(e) => abort("range parse failed: \{e}")
+  }
+  match @semver.max_satisfying(versions, range) {
+    Some(v) => assert_eq(v.to_string(), "1.4.0")
+    None => abort("expected a satisfying version")
+  }
+  let none_range = match @semver.Range::parse("^3.0.0") {
+    Ok(r) => r
+    Err(e) => abort("range parse failed: \{e}")
+  }
+  assert_true(@semver.max_satisfying(versions, none_range) is None)
+}
+
+///|
+test "invalid ranges are rejected" {
+  for r in ["^", ">=", "1.2.3.4", "1.2.3 - ", "=>1.0.0"] {
+    match @semver.Range::parse(r) {
+      Ok(_) => abort("range \{r} should not parse")
+      Err(_) => ()
+    }
+  }
+}

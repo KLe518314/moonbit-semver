@@ -1,0 +1,5 @@
+import {
+  "suncoke/semver" @lib,
+}
+
+pkgtype(kind: "executable")

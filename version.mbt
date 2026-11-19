@@ -1,0 +1,314 @@
+// Semantic Versioning 2.0.0 core type: parsing, validation, precedence.
+//
+// The implementation follows the SemVer 2.0.0 specification strictly:
+// numeric identifiers must not contain leading zeroes, pre-release
+// precedence follows spec item 11, and build metadata is validated
+// but ignored for precedence.
+
+///|
+/// A parsed semantic version, e.g. `1.2.3-rc.1+build.5`.
+#derive(Eq, Debug)
+pub struct Version {
+  major : Int32
+  minor : Int32
+  patch : Int32
+  prerelease : Array[String]
+  build : Array[String]
+}
+
+///|
+/// Construct a release version without pre-release or build metadata.
+pub fn Version::new(major : Int32, minor : Int32, patch : Int32) -> Version {
+  Version::{ major, minor, patch, prerelease: [], build: [], }
+}
+
+///|
+/// Whether this version carries a pre-release suffix, e.g. `1.0.0-alpha`.
+pub fn Version::is_prerelease(self : Version) -> Bool {
+  self.prerelease.length() > 0
+}
+
+///|
+/// Render the canonical string form: `major.minor.patch[-pre][+build]`.
+pub fn Version::to_string(self : Version) -> String {
+  let mut out = "\{self.major}.\{self.minor}.\{self.patch}"
+  if self.prerelease.length() > 0 {
+    out = out + "-" + join_strings(self.prerelease, ".")
+  }
+  if self.build.length() > 0 {
+    out = out + "+" + join_strings(self.build, ".")
+  }
+  out
+}
+
+///|
+
+///|
+/// Split `s` on every occurrence of `sep`, returning owned strings.
+fn split_str(s : String, sep : String) -> Array[String] {
+  s.split(sep).map(fn(v) { v.to_owned() }).to_array()
+}
+
+///|
+fn join_strings(parts : Array[String], sep : String) -> String {
+  let mut out = ""
+  for i, part in parts {
+    if i > 0 {
+      out = out + sep
+    }
+    out = out + part
+  }
+  out
+}
+
+///|
+/// Whether `s` is a non-empty run of ASCII digits.
+fn is_all_digits(s : String) -> Bool {
+  if s.length() == 0 {
+    return false
+  }
+  for c in s {
+    if c < '0' || c > '9' {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Whether `c` may appear in a pre-release or build identifier:
+/// ASCII alphanumerics and hyphen, per SemVer 2.0.0 items 9 and 10.
+fn is_id_char(c : Char) -> Bool {
+  (c >= '0' && c <= '9') ||
+  (c >= 'A' && c <= 'Z') ||
+  (c >= 'a' && c <= 'z') ||
+  c == '-'
+}
+
+///|
+/// Validate one dot-separated identifier list (pre-release or build).
+/// `numeric_no_leading_zero` enforces the pre-release rule of item 9;
+/// build identifiers (item 10) may contain leading zeroes.
+fn valid_id_list(s : String, numeric_no_leading_zero : Bool) -> Array[String]? {
+  let parts = split_str(s, ".")
+  for part in parts {
+    if part.length() == 0 {
+      return None
+    }
+    for c in part {
+      if !is_id_char(c) {
+        return None
+      }
+    }
+    if numeric_no_leading_zero &&
+      is_all_digits(part) &&
+      part.length() > 1 &&
+      part[0] == '0' {
+      return None
+    }
+  }
+  Some(parts)
+}
+
+///|
+/// Parse a core numeric component ("0", "1", "42"); leading zeroes and
+/// non-digits are rejected, as required by SemVer 2.0.0 item 2.
+fn parse_core_number(s : String) -> Int32? {
+  if !is_all_digits(s) {
+    return None
+  }
+  if s.length() > 1 && s[0] == '0' {
+    return None
+  }
+  if s.length() > 9 {
+    // Guard against overflow; real-world version components are small.
+    return None
+  }
+  let mut n = 0
+  for c in s {
+    n = n * 10 + (c.to_int() - '0'.to_int())
+  }
+  Some(n)
+}
+
+///|
+/// Parse a version string strictly following SemVer 2.0.0.
+///
+/// Returns `Err` with a human-readable reason for any invalid input:
+/// missing components, leading zeroes, empty identifiers, or illegal
+/// characters.
+pub fn parse(input : String) -> Result[Version, String] {
+  let s = input.trim().to_owned()
+  // Split off build metadata at the first '+'.
+  let plus_parts = split_str(s, "+")
+  let (before_build, build) = if plus_parts.length() <= 1 {
+    (s, [])
+  } else {
+    let rest : Array[String] = []
+    for i in 1..<plus_parts.length() {
+      rest.push(plus_parts[i])
+    }
+    let build_str = join_strings(rest, "+")
+    match valid_id_list(build_str, false) {
+      Some(ids) => (plus_parts[0], ids)
+      None => return Err("invalid build metadata: " + build_str)
+    }
+  }
+  // Split off the pre-release part at the first '-'.
+  let dash = index_of_char(before_build, '-')
+  let (core_str, prerelease) = match dash {
+    Some(i) => {
+      let pre_str = before_build.unsafe_substring(
+        start=i + 1,
+        end=before_build.length(),
+      )
+
+      match valid_id_list(pre_str, true) {
+        Some(ids) => (before_build.unsafe_substring(start=0, end=i), ids)
+        None => return Err("invalid pre-release: " + pre_str)
+      }
+    }
+    None => (before_build, [])
+  }
+  let parts = split_str(core_str, ".")
+  if parts.length() != 3 {
+    return Err("version core must be major.minor.patch: " + core_str)
+  }
+  let major = match parse_core_number(parts[0]) {
+    Some(n) => n
+    None => return Err("invalid major version: " + parts[0])
+  }
+  let minor = match parse_core_number(parts[1]) {
+    Some(n) => n
+    None => return Err("invalid minor version: " + parts[1])
+  }
+  let patch = match parse_core_number(parts[2]) {
+    Some(n) => n
+    None => return Err("invalid patch version: " + parts[2])
+  }
+  Ok(Version::{ major, minor, patch, prerelease, build, })
+}
+
+///|
+/// Index of the first occurrence of `target` in `s`, if present.
+fn index_of_char(s : String, target : Char) -> Int32? {
+  let mut i = 0
+  for c in s {
+    if c == target {
+      return Some(i)
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+/// Lexicographic comparison by character code, as SemVer requires.
+/// (MoonBit's built-in `String` ordering is not plain lexicographic,
+/// so identifiers must not be compared with `<` directly.)
+fn compare_ascii(a : String, b : String) -> Int32 {
+  let n = if a.length() < b.length() { a.length() } else { b.length() }
+  for i in 0..<n {
+    if a[i] != b[i] {
+      return if a[i] < b[i] { -1 } else { 1 }
+    }
+  }
+  if a.length() == b.length() {
+    0
+  } else if a.length() < b.length() {
+    -1
+  } else {
+    1
+  }
+}
+
+///|
+/// Compare two digit strings by numeric value without overflow risk:
+/// a longer digit string is the larger number; equal lengths compare
+/// lexicographically.
+fn compare_numeric_strings(a : String, b : String) -> Int32 {
+  if a.length() != b.length() {
+    if a.length() < b.length() {
+      return -1
+    }
+    return 1
+  }
+  compare_ascii(a, b)
+}
+
+///|
+/// Compare two pre-release identifier lists per SemVer 2.0.0 item 11.4.
+fn compare_prerelease(a : Array[String], b : Array[String]) -> Int32 {
+  if a.length() == 0 && b.length() == 0 {
+    return 0
+  }
+  // A version without a pre-release has higher precedence.
+  if a.length() == 0 {
+    return 1
+  }
+  if b.length() == 0 {
+    return -1
+  }
+  let n = if a.length() < b.length() { a.length() } else { b.length() }
+  for i in 0..<n {
+    let x = a[i]
+    let y = b[i]
+    if x == y {
+      continue
+    }
+    let x_num = is_all_digits(x)
+    let y_num = is_all_digits(y)
+    if x_num && y_num {
+      return compare_numeric_strings(x, y)
+    }
+    // Numeric identifiers have lower precedence than alphanumeric ones.
+    if x_num {
+      return -1
+    }
+    if y_num {
+      return 1
+    }
+    return compare_ascii(x, y)
+  }
+  // All shared identifiers equal: the shorter list has lower precedence.
+  if a.length() == b.length() {
+    0
+  } else if a.length() < b.length() {
+    -1
+  } else {
+    1
+  }
+}
+
+///|
+/// Precedence comparison per SemVer 2.0.0 item 11. Build metadata is
+/// ignored. Returns a negative number, zero, or a positive number.
+pub fn compare(a : Version, b : Version) -> Int32 {
+  if a.major != b.major {
+    return if a.major < b.major { -1 } else { 1 }
+  }
+  if a.minor != b.minor {
+    return if a.minor < b.minor { -1 } else { 1 }
+  }
+  if a.patch != b.patch {
+    return if a.patch < b.patch { -1 } else { 1 }
+  }
+  compare_prerelease(a.prerelease, b.prerelease)
+}
+
+///|
+pub impl Compare for Version with fn compare(self, other) {
+  compare(self, other)
+}
+
+///|
+/// `a < b` in SemVer precedence.
+pub fn Version::lt(self : Version, other : Version) -> Bool {
+  compare(self, other) < 0
+}
+
+///|
+/// `a > b` in SemVer precedence.
+pub fn Version::gt(self : Version, other : Version) -> Bool {
+  compare(self, other) > 0
+}
