@@ -18,18 +18,24 @@ pub struct Version {
 
 ///|
 /// Construct a release version without pre-release or build metadata.
+/// Components are used as given; use `parse` when the input comes from
+/// an untrusted string and must be validated first.
 pub fn Version::new(major : Int32, minor : Int32, patch : Int32) -> Version {
   Version::{ major, minor, patch, prerelease: [], build: [], }
 }
 
 ///|
 /// Whether this version carries a pre-release suffix, e.g. `1.0.0-alpha`.
+/// A pre-release version always has lower precedence than the same
+/// version without the suffix (SemVer item 11).
 pub fn Version::is_prerelease(self : Version) -> Bool {
   self.prerelease.length() > 0
 }
 
 ///|
 /// Render the canonical string form: `major.minor.patch[-pre][+build]`.
+/// The result round-trips through `parse`: parsing it yields an equal
+/// version.
 pub fn Version::to_string(self : Version) -> String {
   let mut out = "\{self.major}.\{self.minor}.\{self.patch}"
   if self.prerelease.length() > 0 {
@@ -134,9 +140,13 @@ fn parse_core_number(s : String) -> Int32? {
 ///|
 /// Parse a version string strictly following SemVer 2.0.0.
 ///
+/// Accepts `major.minor.patch` with an optional `-prerelease` suffix and
+/// an optional `+build` suffix; surrounding whitespace is trimmed.
 /// Returns `Err` with a human-readable reason for any invalid input:
 /// missing components, leading zeroes, empty identifiers, or illegal
-/// characters.
+/// characters. The error message quotes the offending input, e.g.
+/// `parse("1.02.3")` fails with `invalid minor version '02' in version
+/// '1.02.3'`.
 pub fn parse(input : String) -> Result[Version, String] {
   let s = input.trim().to_owned()
   // Split off build metadata at the first '+'.
@@ -283,6 +293,9 @@ fn compare_prerelease(a : Array[String], b : Array[String]) -> Int32 {
 ///|
 /// Precedence comparison per SemVer 2.0.0 item 11. Build metadata is
 /// ignored. Returns a negative number, zero, or a positive number.
+/// The semver.org reference chain holds:
+/// `1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-alpha.beta < 1.0.0-beta <
+/// 1.0.0-beta.2 < 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0`.
 pub fn compare(a : Version, b : Version) -> Int32 {
   if a.major != b.major {
     return if a.major < b.major { -1 } else { 1 }
@@ -302,13 +315,13 @@ pub impl Compare for Version with fn compare(self, other) {
 }
 
 ///|
-/// `a < b` in SemVer precedence.
+/// `a < b` in SemVer precedence. Equivalent to `compare(a, b) < 0`.
 pub fn Version::lt(self : Version, other : Version) -> Bool {
   compare(self, other) < 0
 }
 
 ///|
-/// `a > b` in SemVer precedence.
+/// `a > b` in SemVer precedence. Equivalent to `compare(a, b) > 0`.
 pub fn Version::gt(self : Version, other : Version) -> Bool {
   compare(self, other) > 0
 }
