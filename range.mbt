@@ -28,7 +28,10 @@ pub struct Comparator {
 }
 
 ///|
-/// A parsed range: a union of comparator sets.
+/// A parsed range: a union of comparator sets. A version satisfies the
+/// range when it satisfies every comparator of at least one set. An
+/// empty set matches any release version (but no pre-release, per the
+/// node-semver admission rule).
 #derive(Eq, Debug)
 pub struct Range {
   sets : Array[Array[Comparator]]
@@ -340,6 +343,12 @@ fn parse_set(set_str : String) -> Result[Array[Comparator], String] {
 ///|
 /// Parse a range string such as `^1.2.0 || ~2.3.0`,
 /// `1.2.3 - 2.3.4`, or `>=1.0.0 <2.0.0`.
+///
+/// Supported syntax: exact versions (`1.2.3`), `>` / `>=` / `<` / `<=`
+/// comparators, partial versions (`1.2`, `1`), wildcards (`1.2.x`, `*`),
+/// caret (`^`) and tilde (`~`) ranges, hyphen ranges (`A - B`), AND sets
+/// separated by spaces, and `||` unions. Build metadata in a range is
+/// ignored, as in node-semver. Errors quote the offending range.
 pub fn Range::parse(input : String) -> Result[Range, String] {
   let sets : Array[Array[Comparator]] = []
   for set_str in split_str(input, "||") {
@@ -394,7 +403,9 @@ fn set_satisfies(set : Array[Comparator], v : Version) -> Bool {
 }
 
 ///|
-/// Whether `v` satisfies this range.
+/// Whether `v` satisfies this range. Pre-release versions are admitted
+/// only when some comparator in a satisfied set names a pre-release
+/// with the same `major.minor.patch` (the node-semver rule).
 pub fn Range::satisfies(self : Range, v : Version) -> Bool {
   for set in self.sets {
     if set_satisfies(set, v) {
@@ -406,6 +417,7 @@ pub fn Range::satisfies(self : Range, v : Version) -> Bool {
 
 ///|
 /// Convenience: parse both strings and test satisfaction in one call.
+/// Returns `Err` when either the version or the range fails to parse.
 pub fn check(version : String, range : String) -> Result[Bool, String] {
   let v = match parse(version) {
     Ok(v) => v
@@ -420,7 +432,9 @@ pub fn check(version : String, range : String) -> Result[Bool, String] {
 
 ///|
 /// The highest version (by SemVer precedence) in `versions` that
-/// satisfies `range`, if any.
+/// satisfies `range`, if any. Returns `None` when no version matches.
+/// Pre-release candidates are admitted only under the same rule as
+/// `Range::satisfies`.
 pub fn max_satisfying(versions : Array[Version], range : Range) -> Version? {
   let mut best : Version? = None
   for v in versions {
