@@ -22,6 +22,10 @@ MoonBit 核心库。
 - **预发布准入规则**：与 node-semver 一致——预发布版本仅当某个比较器以相同
   `major.minor.patch` 命名了预发布时才会被范围接纳。
 - **max_satisfying**：从候选版本中选出满足范围的最高版本（包管理器解析核心操作）。
+- **规范化渲染**：`Range::to_string` 把解析后的范围渲染回标准形式
+  （如 `^1.2.0` → `>=1.2.0 <2.0.0`），渲染结果可重新解析为等价范围。
+- **可读的错误信息**：解析失败时错误信息会引用原始输入，例如
+  `invalid minor version '02' in version '1.02.3'`。
 
 ## 快速上手
 
@@ -68,22 +72,23 @@ MoonBit 核心库。
 | `Range::satisfies(Version) -> Bool` | 版本是否满足范围 |
 | `check(String, String) -> Result[Bool, String]` | 一步到位的字符串版检查 |
 | `max_satisfying(Array[Version], Range) -> Version?` | 满足范围的最高版本 |
+| `Range::to_string() -> String` | 把范围渲染回标准形式 |
 
 ## 测试
 
     moon test
 
-17 个测试全部通过，覆盖：解析合法/非法输入、semver.org 第 11 条官方排序链、
+23 个测试全部通过，覆盖：解析合法/非法输入与边界情况、semver.org 第 11 条官方排序链、
 构建元数据忽略、`^`/`~`/通配/连字符/并集范围、预发布准入规则、
-`max_satisfying`，以及内部辅助函数的白盒测试。
+`max_satisfying`、范围规范化渲染的往返一致性，以及内部辅助函数的白盒测试。
 
 ## English summary
 
 `suncoke/semver` is a strict Semantic Versioning 2.0.0 library for MoonBit:
 parsing and validation, full spec-item-11 precedence, node-semver style
 ranges (caret, tilde, hyphen, wildcards, unions) with the pre-release
-admission rule, and `max_satisfying` resolution. Zero dependencies.
-Run `moon test` (17 tests) and `moon run cmd/main` for a demo.
+admission rule, `max_satisfying` resolution, and canonical range rendering.
+Zero dependencies. Run `moon test` (23 tests) and `moon run cmd/main` for a demo.
 
 ## License
 
