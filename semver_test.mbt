@@ -208,3 +208,23 @@ test "parse accepts boundary versions and trims whitespace" {
     }
   }
 }
+
+///|
+test "range edge cases: empty range, star-less-than, partial hyphen" {
+  // An empty range matches any release but admits no pre-release.
+  assert_true(must_check("1.2.3", ""))
+  assert_true(!must_check("1.2.3-beta", ""))
+  // `<*` matches nothing, not even 0.0.0-0.
+  assert_true(!must_check("0.0.0", "<*"))
+  assert_true(!must_check("0.0.0-0", "<*"))
+  // Hyphen ranges with partial bounds.
+  assert_true(must_check("1.5.0", "1.2.x - 2.3.x"))
+  assert_true(!must_check("2.4.0", "1.2.x - 2.3.x"))
+  assert_true(!must_check("1.1.9", "1.2.x - 2.3.x"))
+  // A caret with a pre-release lower bound admits same-tuple
+  // pre-releases, but the admission rule still blocks other tuples.
+  assert_true(must_check("0.0.3-rc.1", "^0.0.3-beta"))
+  assert_true(!must_check("0.0.4-beta", "^0.0.3-beta"))
+  // A release above a pre-release lower bound satisfies a tilde range.
+  assert_true(must_check("1.2.3", "~1.2.3-beta"))
+}
