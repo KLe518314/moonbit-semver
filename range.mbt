@@ -403,6 +403,40 @@ fn set_satisfies(set : Array[Comparator], v : Version) -> Bool {
 }
 
 ///|
+/// Render one comparator in canonical form, e.g. `>=1.2.0`.
+pub fn Comparator::to_string(self : Comparator) -> String {
+  let op_str = match self.op {
+    OpEq => "="
+    OpGt => ">"
+    OpGte => ">="
+    OpLt => "<"
+    OpLte => "<="
+  }
+  op_str + self.version.to_string()
+}
+
+///|
+/// Render the range in canonical form: the comparators of each set
+/// joined by spaces, and the sets joined by ` || `. An empty set
+/// (matches every release) renders as `*`. The result parses back to
+/// an equal range.
+pub fn Range::to_string(self : Range) -> String {
+  let set_strs : Array[String] = []
+  for set in self.sets {
+    if set.length() == 0 {
+      set_strs.push("*")
+    } else {
+      let parts : Array[String] = []
+      for c in set {
+        parts.push(c.to_string())
+      }
+      set_strs.push(join_strings(parts, " "))
+    }
+  }
+  join_strings(set_strs, " || ")
+}
+
+///|
 /// Whether `v` satisfies this range. Pre-release versions are admitted
 /// only when some comparator in a satisfied set names a pre-release
 /// with the same `major.minor.patch` (the node-semver rule).

@@ -31,6 +31,7 @@ pub struct Comparator {
   op : CompOp
   version : Version
 }
+pub fn Comparator::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct Range {
@@ -38,6 +39,7 @@ pub struct Range {
 }
 pub fn Range::parse(String) -> Result[Self, String]
 pub fn Range::satisfies(Self, Version) -> Bool
+pub fn Range::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct Version {
