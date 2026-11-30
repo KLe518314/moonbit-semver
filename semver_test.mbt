@@ -228,3 +228,30 @@ test "range edge cases: empty range, star-less-than, partial hyphen" {
   // A release above a pre-release lower bound satisfies a tilde range.
   assert_true(must_check("1.2.3", "~1.2.3-beta"))
 }
+
+///|
+test "range renders back to a canonical string" {
+  let cases = [
+    ("^1.2.0", ">=1.2.0 <2.0.0"),
+    ("~1.2.3", ">=1.2.3 <1.3.0"),
+    ("1.2.x", ">=1.2.0 <1.3.0"),
+    (">=1.0.0 <2.0.0", ">=1.0.0 <2.0.0"),
+    ("1.2.3 - 2.3.4", ">=1.2.3 <=2.3.4"),
+    ("^1.0.0 || ^2.0.0", ">=1.0.0 <2.0.0 || >=2.0.0 <3.0.0"),
+    ("*", "*"),
+  ]
+  for i in 0..<cases.length() {
+    let (input, expected) = cases[i]
+    let r = match @semver.Range::parse(input) {
+      Ok(r) => r
+      Err(e) => abort("range parse(\{input}) failed: \{e}")
+    }
+    assert_eq(r.to_string(), expected)
+    // The rendered form parses back to an equal range.
+    let r2 = match @semver.Range::parse(r.to_string()) {
+      Ok(r2) => r2
+      Err(e) => abort("re-parse of '\{r.to_string()}' failed: \{e}")
+    }
+    assert_eq(r, r2)
+  }
+}
