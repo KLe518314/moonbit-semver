@@ -151,7 +151,7 @@ pub fn parse(input : String) -> Result[Version, String] {
     let build_str = join_strings(rest, "+")
     match valid_id_list(build_str, false) {
       Some(ids) => (plus_parts[0], ids)
-      None => return Err("invalid build metadata: " + build_str)
+      None => return Err("invalid build metadata '" + build_str + "' in version '" + s + "'")
     }
   }
   // Split off the pre-release part at the first '-'.
@@ -165,26 +165,26 @@ pub fn parse(input : String) -> Result[Version, String] {
 
       match valid_id_list(pre_str, true) {
         Some(ids) => (before_build.unsafe_substring(start=0, end=i), ids)
-        None => return Err("invalid pre-release: " + pre_str)
+        None => return Err("invalid pre-release '" + pre_str + "' in version '" + s + "'")
       }
     }
     None => (before_build, [])
   }
   let parts = split_str(core_str, ".")
   if parts.length() != 3 {
-    return Err("version core must be major.minor.patch: " + core_str)
+    return Err("version core must be major.minor.patch, got '" + core_str + "' in version '" + s + "'")
   }
   let major = match parse_core_number(parts[0]) {
     Some(n) => n
-    None => return Err("invalid major version: " + parts[0])
+    None => return Err("invalid major version '" + parts[0] + "' in version '" + s + "'")
   }
   let minor = match parse_core_number(parts[1]) {
     Some(n) => n
-    None => return Err("invalid minor version: " + parts[1])
+    None => return Err("invalid minor version '" + parts[1] + "' in version '" + s + "'")
   }
   let patch = match parse_core_number(parts[2]) {
     Some(n) => n
-    None => return Err("invalid patch version: " + parts[2])
+    None => return Err("invalid patch version '" + parts[2] + "' in version '" + s + "'")
   }
   Ok(Version::{ major, minor, patch, prerelease, build, })
 }

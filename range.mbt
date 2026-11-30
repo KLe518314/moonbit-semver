@@ -345,7 +345,7 @@ pub fn Range::parse(input : String) -> Result[Range, String] {
   for set_str in split_str(input, "||") {
     match parse_set(set_str) {
       Ok(set) => sets.push(set)
-      Err(e) => return Err(e)
+      Err(e) => return Err(e + " in range '" + input + "'")
     }
   }
   if sets.length() == 0 {
