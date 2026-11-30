@@ -29,6 +29,18 @@ fn main {
     Some(v) => println("best match: \{v.to_string()}")
     None => println("no match")
   }
+  println("== errors carry the offending input ==")
+  match @lib.parse("1.02.3") {
+    Ok(v) => println("unexpectedly parsed: \{v.to_string()}")
+    Err(e) => println("parse error: \{e}")
+  }
+  println("== range rendering ==")
+  let rendered = match @lib.Range::parse("^1.2.0 || ~2.3.0") {
+    Ok(r) => r
+    Err(e) => abort("range parse failed: \{e}")
+  }
+  println("canonical: \{rendered.to_string()}")
+  show_check("2.3.5", rendered.to_string())
 }
 
 ///|
