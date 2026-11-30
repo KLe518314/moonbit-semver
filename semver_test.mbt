@@ -187,3 +187,24 @@ test "invalid ranges are rejected" {
     }
   }
 }
+
+///|
+test "parse accepts boundary versions and trims whitespace" {
+  // Leading/trailing whitespace is trimmed before parsing.
+  assert_eq(must_parse("  1.2.3  ").to_string(), "1.2.3")
+  // Zero versions, a single zero pre-release identifier, and leading
+  // zeroes in build metadata (allowed by SemVer item 10) are all valid.
+  assert_eq(must_parse("0.0.0").to_string(), "0.0.0")
+  assert_eq(must_parse("1.0.0-0").to_string(), "1.0.0-0")
+  assert_eq(must_parse("1.0.0+001").to_string(), "1.0.0+001")
+  assert_eq(must_parse("1.0.0-alpha.0").to_string(), "1.0.0-alpha.0")
+  assert_eq(must_parse("1.0.0-x-y-z").to_string(), "1.0.0-x-y-z")
+  // Overflowing core numbers and leading zeroes where the spec forbids
+  // them are rejected.
+  for s in ["9999999999.0.0", "1.0.0-alpha.01", "1.0.0-00", "1.0.0+"] {
+    match @semver.parse(s) {
+      Ok(v) => abort("parse(\{s}) should fail but gave \{v.to_string()}")
+      Err(_) => ()
+    }
+  }
+}
