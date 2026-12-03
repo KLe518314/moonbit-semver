@@ -6,9 +6,9 @@
 MoonBit 核心库。
 
 > 本项目为 **2026 MoonBit 国产基础软件生态开源大赛 · 11 月黑客松**（新项目方向）
-> 参赛作品。11 月主题是「让 AI 写得更顺畅，也让软件经得起检验」——本库的每一处
-> 规范细节都有对应测试用例，包括 semver.org 第 11 条的官方排序链和 node-semver
-> 的预发布准入规则。
+> 参赛作品，12 月赛季继续申报（0.2.0）。11 月主题是「让 AI 写得更顺畅，
+> 也让软件经得起检验」——本库的每一处规范细节都有对应测试用例，
+> 包括 semver.org 第 11 条的官方排序链和 node-semver 的预发布准入规则。
 
 ## 功能
 
@@ -21,7 +21,18 @@ MoonBit 核心库。
   空格连接的 AND 集合、`||` 并集。
 - **预发布准入规则**：与 node-semver 一致——预发布版本仅当某个比较器以相同
   `major.minor.patch` 命名了预发布时才会被范围接纳。
-- **max_satisfying**：从候选版本中选出满足范围的最高版本（包管理器解析核心操作）。
+- **max_satisfying / min_satisfying**：从候选版本中选出满足范围的最高 / 最低版本（包管理器解析核心操作）。
+- **范围代数**：`Range::intersect`（交集）、`Range::union`（并集）、
+  `Range::is_empty`（是否不匹配任何版本）、`Range::contains`（包含判断）。
+  交集会保持预发布准入规则——只有双方都接纳的预发布才会被接纳，
+  例如 `>=1.2.3-alpha` 与 `>=1.0.0` 的交集是 `>=1.2.3`，而不是错误地
+  继续接纳 `1.2.3-beta`。
+- **版本递增**：npm `semver.inc` 风格的 `bump_major` / `bump_minor` /
+  `bump_patch` / `bump_prerelease` / `next_prerelease(tag)` /
+  `bump_build`，以及带校验的构造 `with_prerelease` / `with_build` /
+  `Version::from_parts`。数字预发布标识按字符串递增，超长数字也不会溢出。
+- **比较补全**：`eq` / `ne` / `le` / `ge`、`compare_to`、`is_stable`、
+  按优先级排序的 `Version::sort`。
 - **规范化渲染**：`Range::to_string` 把解析后的范围渲染回标准形式
   （如 `^1.2.0` → `>=1.2.0 <2.0.0`），渲染结果可重新解析为等价范围。
 - **可读的错误信息**：解析失败时错误信息会引用原始输入，例如
@@ -57,6 +68,24 @@ MoonBit 核心库。
     1.2.3-beta satisfies '>=1.2.3-alpha': true
     == max satisfying ^1.0.0 ==
     best match: 1.4.0
+    == bump ==
+    1.2.3 bump minor: 1.3.0
+    1.2.3-rc.1 bump prerelease: 1.2.3-rc.2
+    1.2.3-beta.1 next rc: 1.2.3-rc.0
+    == range algebra ==
+    intersect: >=1.2.3 <2.0.0
+    disjoint intersect is_empty: true
+    union: >=1.0.0 <2.0.0 || >=2.0.0 <3.0.0
+
+演示还支持子命令（`--` 之后的参数会被原样传给程序）：
+
+    moon run cmd/main -- bump 1.2.3 minor            # 1.3.0
+    moon run cmd/main -- bump 1.2.3-rc.1 prerelease rc # 1.2.3-rc.2
+    moon run cmd/main -- satisfies 1.4.2 "^1.2.0"     # true
+    moon run cmd/main -- range "^1.2.0" intersect ">=1.5.0 <2.0.0"
+    moon run cmd/main -- range "^1.0.0" union "^2.0.0"
+    moon run cmd/main -- range "^1.0.0" empty
+    moon run cmd/main -- range ">=1.0.0 <2.0.0" contains "^1.2.0"
 
 ## API 概览
 
@@ -67,7 +96,21 @@ MoonBit 核心库。
 | `Version::to_string() -> String` | 规范字符串形式 |
 | `Version::is_prerelease() -> Bool` | 是否带预发布后缀 |
 | `compare(Version, Version) -> Int` | 按 SemVer 优先级比较 |
-| `Version::lt / gt` | 小于 / 大于（按优先级） |
+| `Version::lt / gt / eq / ne / le / ge` | 小于 / 大于 / 等于 / 不等 / 小于等于 / 大于等于（按优先级） |
+| `Version::compare_to` | 链式比较，返回负数 / 零 / 正数 |
+| `Version::is_stable()` | 是否正式版（无预发布后缀） |
+| `Version::from_parts(...) -> Result[Version, String]` | 带校验的分量构造 |
+| `Version::sort(Array[Version]) -> Array[Version]` | 按优先级升序排序 |
+| `Version::bump_major / bump_minor / bump_patch` | 递增并清掉后缀 |
+| `Version::bump_prerelease()` | npm 风格的预发布递增 |
+| `Version::next_prerelease(tag)` | 带标签的预发布递增 |
+| `Version::bump_build()` | 构建元数据递增 |
+| `Version::with_prerelease / with_build` | 带校验的后缀替换 |
+| `Version::clear_prerelease / clear_build` | 清掉预发布 / 构建元数据 |
+| `Range::intersect / union` | 范围交集 / 并集 |
+| `Range::is_empty()` | 是否不匹配任何版本 |
+| `Range::contains(Range) -> Bool` | 是否包含另一范围 |
+| `min_satisfying(Array[Version], Range) -> Version?` | 满足范围的最低版本 |
 | `Range::parse(String) -> Result[Range, String]` | 解析范围字符串 |
 | `Range::satisfies(Version) -> Bool` | 版本是否满足范围 |
 | `check(String, String) -> Result[Bool, String]` | 一步到位的字符串版检查 |
@@ -78,17 +121,24 @@ MoonBit 核心库。
 
     moon test
 
-23 个测试全部通过，覆盖：解析合法/非法输入与边界情况、semver.org 第 11 条官方排序链、
+51 个测试全部通过，覆盖：解析合法/非法输入与边界情况、semver.org 第 11 条官方排序链、
 构建元数据忽略、`^`/`~`/通配/连字符/并集范围、预发布准入规则、
-`max_satisfying`、范围规范化渲染的往返一致性，以及内部辅助函数的白盒测试。
+`max_satisfying` / `min_satisfying`、范围规范化渲染的往返一致性、
+版本递增（含超长数字不溢出）、范围交集/并集/判空/包含（含仅预发布区间
+`>1.2.3 <1.2.4` 为空的边界情况）、校验构造与排序，以及内部辅助函数的白盒测试。
+
+有效 MoonBit 源码 1489 行（评审口径：非测试 `.mbt` 文件，去空行与 `//`
+注释行；`moon test` 通过 51 个测试）。
 
 ## English summary
 
 `suncoke/semver` is a strict Semantic Versioning 2.0.0 library for MoonBit:
 parsing and validation, full spec-item-11 precedence, node-semver style
 ranges (caret, tilde, hyphen, wildcards, unions) with the pre-release
-admission rule, `max_satisfying` resolution, and canonical range rendering.
-Zero dependencies. Run `moon test` (23 tests) and `moon run cmd/main` for a demo.
+admission rule, `max_satisfying` / `min_satisfying` resolution, range
+algebra (`intersect`, `union`, `is_empty`, `contains`), npm-style version
+bumping, and canonical range rendering. Zero dependencies. Run `moon test`
+(51 tests) and `moon run cmd/main` for a demo.
 
 ## License
 

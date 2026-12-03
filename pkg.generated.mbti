@@ -12,6 +12,8 @@ pub fn compare(Version, Version) -> Int32
 
 pub fn max_satisfying(Array[Version], Range) -> Version?
 
+pub fn min_satisfying(Array[Version], Range) -> Version?
+
 pub fn parse(String) -> Result[Version, String]
 
 // Errors
@@ -37,9 +39,13 @@ pub fn Comparator::to_string(Self) -> String
 pub struct Range {
   sets : Array[Array[Comparator]]
 }
+pub fn Range::contains(Self, Self) -> Bool
+pub fn Range::intersect(Self, Self) -> Self
+pub fn Range::is_empty(Self) -> Bool
 pub fn Range::parse(String) -> Result[Self, String]
 pub fn Range::satisfies(Self, Version) -> Bool
 pub fn Range::to_string(Self) -> String
+pub fn Range::union(Self, Self) -> Self
 
 #derive(Eq, @debug.Debug)
 pub struct Version {
@@ -49,11 +55,29 @@ pub struct Version {
   prerelease : Array[String]
   build : Array[String]
 }
+pub fn Version::bump_build(Self) -> Self
+pub fn Version::bump_major(Self) -> Self
+pub fn Version::bump_minor(Self) -> Self
+pub fn Version::bump_patch(Self) -> Self
+pub fn Version::bump_prerelease(Self) -> Self
+pub fn Version::clear_build(Self) -> Self
+pub fn Version::clear_prerelease(Self) -> Self
+pub fn Version::compare_to(Self, Self) -> Int32
+pub fn Version::eq(Self, Self) -> Bool
+pub fn Version::from_parts(Int32, Int32, Int32, Array[String], Array[String]) -> Result[Self, String]
+pub fn Version::ge(Self, Self) -> Bool
 pub fn Version::gt(Self, Self) -> Bool
 pub fn Version::is_prerelease(Self) -> Bool
+pub fn Version::is_stable(Self) -> Bool
+pub fn Version::le(Self, Self) -> Bool
 pub fn Version::lt(Self, Self) -> Bool
+pub fn Version::ne(Self, Self) -> Bool
 pub fn Version::new(Int32, Int32, Int32) -> Self
+pub fn Version::next_prerelease(Self, String) -> Result[Self, String]
+pub fn Version::sort(Array[Self]) -> Array[Self]
 pub fn Version::to_string(Self) -> String
+pub fn Version::with_build(Self, Array[String]) -> Result[Self, String]
+pub fn Version::with_prerelease(Self, Array[String]) -> Result[Self, String]
 pub impl Compare for Version
 
 // Type aliases
