@@ -1,0 +1,255 @@
+// Blackbox tests for version bumping and validated construction.
+
+///|
+fn parse_or_abort(s : String) -> @semver.Version {
+  match @semver.parse(s) {
+    Ok(v) => v
+    Err(e) => abort("parse(\{s}) unexpectedly failed: \{e}")
+  }
+}
+
+///|
+fn must_bump_prerelease(v : @semver.Version, tag : String) -> @semver.Version {
+  match v.next_prerelease(tag) {
+    Ok(nv) => nv
+    Err(e) => abort("next_prerelease(\{v.to_string()}, \{tag}) failed: \{e}")
+  }
+}
+
+///|
+test "bump_major/minor/patch reset lower components and drop suffixes" {
+  assert_eq(parse_or_abort("1.2.3").bump_major().to_string(), "2.0.0")
+  assert_eq(parse_or_abort("1.2.3").bump_minor().to_string(), "1.3.0")
+  assert_eq(parse_or_abort("1.2.3").bump_patch().to_string(), "1.2.4")
+  assert_eq(
+    parse_or_abort("1.2.3-rc.1+build.5").bump_major().to_string(),
+    "2.0.0",
+  )
+  assert_eq(
+    parse_or_abort("1.2.3-rc.1+build.5").bump_minor().to_string(),
+    "1.3.0",
+  )
+  assert_eq(
+    parse_or_abort("1.2.3-rc.1+build.5").bump_patch().to_string(),
+    "1.2.4",
+  )
+  assert_eq(parse_or_abort("0.0.0").bump_major().to_string(), "1.0.0")
+}
+
+///|
+test "bump_prerelease increments the last numeric identifier" {
+  assert_eq(
+    parse_or_abort("1.2.3-rc.1").bump_prerelease().to_string(),
+    "1.2.3-rc.2",
+  )
+  assert_eq(
+    parse_or_abort("1.2.3-alpha").bump_prerelease().to_string(),
+    "1.2.3-alpha.1",
+  )
+  assert_eq(
+    parse_or_abort("1.2.3-alpha.beta").bump_prerelease().to_string(),
+    "1.2.3-alpha.beta.1",
+  )
+  assert_eq(
+    parse_or_abort("1.2.3-rc.1+build.9").bump_prerelease().to_string(),
+    "1.2.3-rc.2",
+  )
+}
+
+///|
+test "bump_prerelease on a release moves to next patch tagged -0" {
+  assert_eq(parse_or_abort("1.2.3").bump_prerelease().to_string(), "1.2.4-0")
+  assert_eq(
+    parse_or_abort("1.2.3+build.1").bump_prerelease().to_string(),
+    "1.2.4-0",
+  )
+}
+
+///|
+test "bump_prerelease increments arbitrarily long numbers without overflow" {
+  assert_eq(
+    parse_or_abort("1.2.3-rc.99999999999999999999")
+    .bump_prerelease()
+    .to_string(),
+    "1.2.3-rc.100000000000000000000",
+  )
+  assert_eq(
+    parse_or_abort("1.2.3-rc.9").bump_prerelease().to_string(),
+    "1.2.3-rc.10",
+  )
+  assert_eq(
+    parse_or_abort("1.2.3-rc.199").bump_prerelease().to_string(),
+    "1.2.3-rc.200",
+  )
+}
+
+///|
+test "next_prerelease grows the same tag and retags otherwise" {
+  assert_eq(
+    must_bump_prerelease(parse_or_abort("1.2.3-rc.1"), "rc").to_string(),
+    "1.2.3-rc.2",
+  )
+  assert_eq(
+    must_bump_prerelease(parse_or_abort("1.2.3-beta.1"), "rc").to_string(),
+    "1.2.3-rc.0",
+  )
+  assert_eq(
+    must_bump_prerelease(parse_or_abort("1.2.3"), "rc").to_string(),
+    "1.2.4-rc.0",
+  )
+  assert_eq(
+    must_bump_prerelease(parse_or_abort("1.2.3-alpha"), "alpha").to_string(),
+    "1.2.3-alpha.0",
+  )
+}
+
+///|
+test "next_prerelease rejects invalid tags" {
+  for tag in ["", "01", "a_b", "a b", "1.2"] {
+    match parse_or_abort("1.2.3").next_prerelease(tag) {
+      Ok(v) => abort("tag '\{tag}' should fail but gave \{v.to_string()}")
+      Err(_) => ()
+    }
+  }
+  assert_eq(
+    must_bump_prerelease(parse_or_abort("1.2.3"), "0").to_string(),
+    "1.2.4-0.0",
+  )
+}
+
+///|
+test "with_prerelease and with_build validate identifiers" {
+  let v = parse_or_abort("1.2.3")
+  let with_pre = match v.with_prerelease(["rc", "1"]) {
+    Ok(nv) => nv
+    Err(e) => abort("with_prerelease failed: \{e}")
+  }
+  assert_eq(with_pre.to_string(), "1.2.3-rc.1")
+  let cleared = match with_pre.with_prerelease([]) {
+    Ok(nv) => nv
+    Err(e) => abort("with_prerelease([]) failed: \{e}")
+  }
+  assert_eq(cleared.to_string(), "1.2.3")
+  let with_build = match v.with_build(["001", "exp"]) {
+    Ok(nv) => nv
+    Err(e) => abort("with_build failed: \{e}")
+  }
+  assert_eq(with_build.to_string(), "1.2.3+001.exp")
+  for ids in [["01"], ["a_b"], [""]] {
+    match v.with_prerelease(ids) {
+      Ok(nv) => abort("with_prerelease should fail but gave \{nv.to_string()}")
+      Err(_) => ()
+    }
+  }
+  match v.with_build(["a b"]) {
+    Ok(nv) => abort("with_build should fail but gave \{nv.to_string()}")
+    Err(_) => ()
+  }
+}
+
+///|
+test "clear_prerelease and clear_build keep the other suffix" {
+  assert_eq(
+    parse_or_abort("1.2.3-rc.1+build.5").clear_prerelease().to_string(),
+    "1.2.3+build.5",
+  )
+  assert_eq(
+    parse_or_abort("1.2.3-rc.1+build.5").clear_build().to_string(),
+    "1.2.3-rc.1",
+  )
+  assert_eq(parse_or_abort("1.2.3").clear_prerelease().to_string(), "1.2.3")
+}
+
+///|
+test "bump_build increments build identifiers only" {
+  assert_eq(
+    parse_or_abort("1.2.3+build.5").bump_build().to_string(),
+    "1.2.3+build.6",
+  )
+  assert_eq(parse_or_abort("1.2.3+exp").bump_build().to_string(), "1.2.3+exp.1")
+  assert_eq(parse_or_abort("1.2.3").bump_build().to_string(), "1.2.3+1")
+  assert_eq(
+    parse_or_abort("1.2.3-rc.1+build.9").bump_build().to_string(),
+    "1.2.3-rc.1+build.10",
+  )
+}
+
+///|
+test "eq/ne/le/ge and compare_to agree with compare" {
+  let a = parse_or_abort("1.2.3")
+  let b = parse_or_abort("1.2.4")
+  let c = parse_or_abort("1.2.3+other")
+  assert_true(a.eq(c))
+  assert_true(a.ne(b))
+  assert_true(a.le(b))
+  assert_true(a.le(c))
+  assert_true(b.ge(a))
+  assert_true(a.ge(c))
+  assert_true(!a.ge(b))
+  assert_eq(a.compare_to(b), -1)
+  assert_eq(b.compare_to(a), 1)
+  assert_eq(a.compare_to(c), 0)
+}
+
+///|
+test "is_stable distinguishes releases from pre-releases" {
+  assert_true(parse_or_abort("1.2.3").is_stable())
+  assert_true(!parse_or_abort("1.2.3-rc.1").is_stable())
+  assert_true(parse_or_abort("1.2.3+build.1").is_stable())
+}
+
+///|
+test "from_parts validates components and identifiers" {
+  let v = match @semver.Version::from_parts(1, 2, 3, ["rc", "1"], ["b", "2"]) {
+    Ok(v) => v
+    Err(e) => abort("from_parts failed: \{e}")
+  }
+  assert_eq(v.to_string(), "1.2.3-rc.1+b.2")
+  let plain = match @semver.Version::from_parts(0, 0, 0, [], []) {
+    Ok(v) => v
+    Err(e) => abort("from_parts failed: \{e}")
+  }
+  assert_eq(plain.to_string(), "0.0.0")
+  let invalid = [
+    (-1, 0, 0, [], []),
+    (0, -1, 0, [], []),
+    (0, 0, -1, [], []),
+    (1000000000, 0, 0, [], []),
+  ]
+  for i in 0..<invalid.length() {
+    let (major, minor, patch, pre, build) = invalid[i]
+    match @semver.Version::from_parts(major, minor, patch, pre, build) {
+      Ok(v) => abort("from_parts should fail but gave \{v.to_string()}")
+      Err(_) => ()
+    }
+  }
+  match @semver.Version::from_parts(1, 0, 0, ["01"], []) {
+    Ok(v) => abort("from_parts should fail but gave \{v.to_string()}")
+    Err(_) => ()
+  }
+  match @semver.Version::from_parts(1, 0, 0, [], ["a b"]) {
+    Ok(v) => abort("from_parts should fail but gave \{v.to_string()}")
+    Err(_) => ()
+  }
+}
+
+///|
+test "sort orders by precedence and leaves the input alone" {
+  let versions = [
+    parse_or_abort("1.0.0"),
+    parse_or_abort("1.0.0-rc.1"),
+    parse_or_abort("0.9.9"),
+    parse_or_abort("1.0.0+build.2"),
+    parse_or_abort("2.0.0-alpha"),
+  ]
+  let sorted = @semver.Version::sort(versions)
+  let rendered : Array[String] = []
+  for v in sorted {
+    rendered.push(v.to_string())
+  }
+  assert_eq(rendered, [
+    "0.9.9", "1.0.0-rc.1", "1.0.0", "1.0.0+build.2", "2.0.0-alpha",
+  ])
+  assert_eq(versions[0].to_string(), "1.0.0")
+  assert_eq(@semver.Version::sort([]).length(), 0)
+}

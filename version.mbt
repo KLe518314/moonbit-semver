@@ -346,3 +346,102 @@ pub fn Version::lt(self : Version, other : Version) -> Bool {
 pub fn Version::gt(self : Version, other : Version) -> Bool {
   compare(self, other) > 0
 }
+
+///|
+/// `a == b` in SemVer precedence. Build metadata is ignored, so
+/// `1.0.0+build.1` equals `1.0.0+build.2` by precedence even though the
+/// two values are not identical.
+pub fn Version::eq(self : Version, other : Version) -> Bool {
+  compare(self, other) == 0
+}
+
+///|
+/// `a != b` in SemVer precedence. Equivalent to `!eq(a, b)`.
+pub fn Version::ne(self : Version, other : Version) -> Bool {
+  compare(self, other) != 0
+}
+
+///|
+/// `a <= b` in SemVer precedence. Equivalent to `compare(a, b) <= 0`.
+pub fn Version::le(self : Version, other : Version) -> Bool {
+  compare(self, other) <= 0
+}
+
+///|
+/// `a >= b` in SemVer precedence. Equivalent to `compare(a, b) >= 0`.
+pub fn Version::ge(self : Version, other : Version) -> Bool {
+  compare(self, other) >= 0
+}
+
+///|
+/// The precedence comparison as a method, for chaining: `a.compare_to(b)`
+/// is `compare(a, b)`. Negative means `a` precedes `b`, zero means they
+/// tie in precedence, positive means `a` follows `b`.
+pub fn Version::compare_to(self : Version, other : Version) -> Int32 {
+  compare(self, other)
+}
+
+///|
+/// Whether this is a stable release: no pre-release suffix.
+/// `1.2.3` is stable; `1.2.3-rc.1` is not.
+pub fn Version::is_stable(self : Version) -> Bool {
+  self.prerelease.length() == 0
+}
+
+///|
+/// Build a version from its components with validation, the checked
+/// counterpart of `Version::new`. Components must be between 0 and
+/// 999999999 (the same limit the parser enforces, so the result always
+/// round-trips through `to_string` and `parse`); pre-release
+/// identifiers follow SemVer item 9 (no leading zeroes on numeric
+/// identifiers) and build identifiers follow item 10 (leading zeroes
+/// allowed). Any violation is an `Err` naming the offending part.
+pub fn Version::from_parts(
+  major : Int32,
+  minor : Int32,
+  patch : Int32,
+  prerelease : Array[String],
+  build : Array[String],
+) -> Result[Version, String] {
+  if major < 0 || major > 999999999 {
+    return Err("major version out of range: \{major}")
+  }
+  if minor < 0 || minor > 999999999 {
+    return Err("minor version out of range: \{minor}")
+  }
+  if patch < 0 || patch > 999999999 {
+    return Err("patch version out of range: \{patch}")
+  }
+  match check_ids(prerelease, true) {
+    Some(e) => return Err("invalid pre-release identifiers: " + e)
+    None => ()
+  }
+  match check_ids(build, false) {
+    Some(e) => return Err("invalid build identifiers: " + e)
+    None => ()
+  }
+  Ok(Version::{ major, minor, patch, prerelease, build, })
+}
+
+///|
+/// A new array with the versions sorted ascending by SemVer precedence
+/// (insertion sort; the input array is not modified). Equal-precedence
+/// versions keep their relative order, and build metadata does not
+/// affect the order. `["1.0.0-rc.1", "1.0.0", "0.9.9"]` sorts to
+/// `["0.9.9", "1.0.0-rc.1", "1.0.0"]`.
+pub fn Version::sort(versions : Array[Version]) -> Array[Version] {
+  let out : Array[Version] = []
+  for v in versions {
+    out.push(v)
+  }
+  for i in 1..<out.length() {
+    let current = out[i]
+    let mut j = i - 1
+    while j >= 0 && compare(out[j], current) > 0 {
+      out[j + 1] = out[j]
+      j = j - 1
+    }
+    out[j + 1] = current
+  }
+  out
+}
