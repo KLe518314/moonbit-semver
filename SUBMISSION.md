@@ -13,7 +13,7 @@
 - 版本 0.2.0，有效源码 **1542 行**（评审口径：非测试 .mbt 去空行去 // 注释），**66 个测试全过**
 - 本期新增：`bump.mbt`（npm 风格版本递增）、`range_ops.mbt`（范围交集/并集/判空/包含、min_satisfying）、`version.mbt` 补全（比较、排序、is_stable、from_parts）、CLI 新增 `bump` / `satisfies` / `range` 子命令
 - 12 月修复（初审驳回后）：`is_empty` 由候选采样改为区间 + 预发布准入精确判定，`contains` 同步改精确，范围解析收紧（拒 `1.*.3` / `1.x-alpha` / `x-alpha` / 空构建元数据）并放宽（接受 `v` 前缀与运算符后空格）；14 个回归测试（`review_test.mbt`）+ moondepsolve 对照表与 12 行输入输出语义表见 README / 申报书
-- 最新 commit：`3e44ecf`（另有本次 SUBMISSION.md 更新一笔提交在后）
+- 最新 commit：`df42ff2`（修复提交；另有本次 SUBMISSION.md 更新一笔提交在后）
 
 ## 填飞书报名问卷（约 3 分钟，kle 本人填）
 
