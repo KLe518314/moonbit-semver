@@ -12,7 +12,7 @@
 - 仓库：https://github.com/KLe518314/moonbit-semver（公开，账号 KLe518314）
 - 版本 0.2.0，有效源码 **1489 行**（评审口径：非测试 .mbt 去空行去 // 注释），**51 个测试全过**
 - 本期新增：`bump.mbt`（npm 风格版本递增）、`range_ops.mbt`（范围交集/并集/判空/包含、min_satisfying）、`version.mbt` 补全（比较、排序、is_stable、from_parts）、CLI 新增 `bump` / `satisfies` / `range` 子命令
-- 最新 commit：`b1f79b1`（另有本次 SUBMISSION.md 更新一笔提交在后）
+- 最新 commit：`3e44ecf`（另有本次 SUBMISSION.md 更新一笔提交在后）
 
 ## 填飞书报名问卷（约 3 分钟，kle 本人填）
 
