@@ -148,7 +148,14 @@ fn parse_core_number(s : String) -> Int32? {
 /// `parse("1.02.3")` fails with `invalid minor version '02' in version
 /// '1.02.3'`.
 pub fn parse(input : String) -> Result[Version, String] {
-  let s = input.trim().to_owned()
+  let trimmed = input.trim().to_owned()
+  // node-semver accepts one leading lowercase `v` (`v1.2.3`); `V`
+  // and `vv` are rejected.
+  let s = if trimmed.length() > 0 && trimmed[0] == 'v' {
+    trimmed.unsafe_substring(start=1, end=trimmed.length())
+  } else {
+    trimmed
+  }
   // Split off build metadata at the first '+'.
   let plus_parts = split_str(s, "+")
   let (before_build, build) = if plus_parts.length() <= 1 {

@@ -38,8 +38,8 @@ test "parse pre-release and build metadata" {
 ///|
 test "parse rejects invalid versions" {
   let invalid = [
-    "", "1.2", "1.2.3.4", "v1.2.3", "1.02.3", "01.2.3", "1.2.x", "1.2.3-", "1.2.3-01",
-    "1.2.3-alpha..1", "1.2.3+", "1.2.3-alpha_1", "a.b.c",
+    "", "1.2", "1.2.3.4", "V1.2.3", "vv1.2.3", "1.02.3", "01.2.3", "1.2.x", "1.2.3-",
+    "1.2.3-01", "1.2.3-alpha..1", "1.2.3+", "1.2.3-alpha_1", "a.b.c",
   ]
   for s in invalid {
     match @semver.parse(s) {
@@ -47,6 +47,15 @@ test "parse rejects invalid versions" {
       Err(_) => ()
     }
   }
+}
+
+///|
+test "parse accepts one leading lowercase v (node-semver)" {
+  // node-semver's valid() strips a single leading `v`; `V` and `vv`
+  // stay invalid (see the test above).
+  let v = must_parse("v1.2.3")
+  assert_eq(v.to_string(), "1.2.3")
+  assert_eq(must_parse("v1.2.3-alpha").to_string(), "1.2.3-alpha")
 }
 
 ///|

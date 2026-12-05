@@ -120,8 +120,28 @@ fn parse_component(s : String) -> Result[Int32?, String] {
 
 ///|
 fn parse_partial(text : String) -> Result[Partial, String] {
-  // Build metadata in a range is ignored, as in node-semver.
-  let no_build = split_str(text, "+")[0]
+  // node-semver accepts one leading lowercase `v` (`v1.2.3`); `V`
+  // and `vv` are rejected.
+  let stripped = if text.length() > 0 && text[0] == 'v' {
+    text.unsafe_substring(start=1, end=text.length())
+  } else {
+    text
+  }
+  // Build metadata in a range is ignored, as in node-semver, but it
+  // must still be well formed: `1.2.3+` and `1.2.3+build..x` are
+  // rejected, as node-semver rejects them.
+  let plus_parts = split_str(stripped, "+")
+  let no_build = plus_parts[0]
+  if plus_parts.length() > 1 {
+    let rest : Array[String] = []
+    for i in 1..<plus_parts.length() {
+      rest.push(plus_parts[i])
+    }
+    let build_str = join_strings(rest, "+")
+    if valid_id_list(build_str, false) is None {
+      return Err("invalid build metadata in range: " + build_str)
+    }
+  }
   let dash = index_of_char(no_build, '-')
   let (core_str, prerelease) = match dash {
     Some(i) => {
@@ -145,7 +165,13 @@ fn parse_partial(text : String) -> Result[Partial, String] {
   let mut wildcard_seen = false
   for part in parts {
     if wildcard_seen {
-      comps.push(None)
+      // node-semver rejects a number after a wildcard (`1.*.3`,
+      // `*.3`); only further wildcards may follow one.
+      if part == "x" || part == "X" || part == "*" {
+        comps.push(None)
+      } else {
+        return Err("version component after wildcard in range: " + part)
+      }
     } else {
       match parse_component(part) {
         Ok(Some(n)) => comps.push(Some(n))
@@ -159,6 +185,12 @@ fn parse_partial(text : String) -> Result[Partial, String] {
   }
   while comps.length() < 3 {
     comps.push(None)
+  }
+  // node-semver allows a pre-release suffix on a partial version only
+  // when major AND minor are both specified: `1.2.x-alpha` is valid,
+  // but `1.x-alpha`, `x-alpha`, and `1.*-alpha` are rejected.
+  if prerelease.length() > 0 && (comps[0] is None || comps[1] is None) {
+    return Err("pre-release requires major.minor in range: " + text)
   }
   Ok(Partial::{ major: comps[0], minor: comps[1], patch: comps[2], prerelease, })
 }
@@ -325,17 +357,35 @@ fn parse_set(set_str : String) -> Result[Array[Comparator], String] {
     return Err("malformed hyphen range: " + trimmed)
   }
   let out : Array[Comparator] = []
+  // node-semver allows whitespace between an operator and its version
+  // (`>= 1.2.3`, `> =1.2.3`): a token that is only an operator joins
+  // with the token that follows it.
+  let mut pending = ""
   for token in split_str(trimmed, " ") {
     if token.length() == 0 {
       continue
     }
-    match desugar_token(token) {
+    if token == ">=" ||
+      token == "<=" ||
+      token == ">" ||
+      token == "<" ||
+      token == "=" ||
+      token == "^" ||
+      token == "~" {
+      pending = pending + token
+      continue
+    }
+    match desugar_token(pending + token) {
       Ok(cs) =>
         for c in cs {
           out.push(c)
         }
       Err(e) => return Err(e)
     }
+    pending = ""
+  }
+  if pending.length() > 0 {
+    return Err("dangling operator in range: " + trimmed)
   }
   Ok(out)
 }

@@ -3,6 +3,34 @@
 All notable changes to `suncoke/semver` are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased — 2026-12-05（12 月初审驳回后的范围语义修复）
+
+12 月初审驳回理由：生态库已覆盖核心范围能力、申报未建立实质差异；
+已承诺的范围判空会遗漏合法预发布版本。本次修复以 node-semver
+（`semver@7.8.6`）为标准答案，用差分 harness 逐行核过（111 个范围 ×
+960 个版本、29 组交集、20 组包含、33 个非法范围，修复后全部一致）。
+有效源码 1542 行，66 个测试全部通过。
+
+### Fixed
+
+- `is_empty` 由候选采样改为区间 + 预发布准入精确判定：`<1.2.3`、
+  `<2.0.0`、`<=1.2.x-alpha` 不再误判为空（见证 `0.0.0`），
+  `>1.2.3-alpha <1.2.3-alpha.1` 不再误判为空（见证 `1.2.3-alpha.0`）。
+- `contains` 的预发布准入判定改为精确判定：`*` 不再误判为包含
+  `1.2.3-alpha`。
+- 范围解析收紧：拒绝无 minor 的部分版本预发布后缀（`1.x-alpha`、
+  `x-alpha`、`1.*-alpha`）、通配符后的数字（`1.*.3`、`*.3`）、空 /
+  畸形构建元数据（`1.2.3+`、`1.2.3+build..x`）；放宽：接受前导小写
+  `v`（`v1.2.3`）与运算符后的空格（`>= 1.2.3`）。版本解析同步接受
+  一个前导小写 `v`，`V` 与 `vv` 仍拒绝。
+
+### Added
+
+- 14 个回归测试（`review_test.mbt`），每个反例都以评审指出的问题
+  类别命名；另有 1 个 `v` 前缀测试。
+- README 与申报书新增 moondepsolve v0.3.1 对照表（2026-12-05 逐项
+  核实其公开 API 表与 4 个源文件）与 12 行输入输出语义表。
+
 ## 0.2.0 — 2026-12-03
 
 December-round release for the 2026 MoonBit Hackathon: the November

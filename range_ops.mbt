@@ -294,57 +294,107 @@ pub fn Range::union(self : Range, other : Range) -> Range {
 }
 
 ///|
-/// Candidate versions that could witness that a set is satisfiable,
-/// derived from the set's own comparators: each comparator version,
-/// its release form, the next patch release after it, and pre-release
-/// variants (`-0`, `-zzzzzz`, the pre-release with `.1` appended, and
-/// the pre-release with its last numeric identifier incremented).
-/// A set that admits any version admits one of these candidates, except
-/// in pathological cases where the only witnesses sit strictly between
-/// two adjacent pre-release identifiers (e.g. between `alpha` and
-/// `alpha.0` no version exists at all, and the candidates correctly
-/// find none).
-fn candidate_versions(set : Array[Comparator]) -> Array[Version] {
-  let out : Array[Version] = []
-  for c in set {
-    let v = c.version
-    out.push(v)
-    out.push(v.clear_prerelease())
-    out.push(ver(v.major, v.minor, v.patch + 1))
-    if v.prerelease.length() > 0 {
-      out.push(ver_pre(v.major, v.minor, v.patch, ["0"]))
-      out.push(ver_pre(v.major, v.minor, v.patch, ["zzzzzz"]))
-      let extended : Array[String] = []
-      for id in v.prerelease {
-        extended.push(id)
-      }
-      extended.push("1")
-      out.push(ver_pre(v.major, v.minor, v.patch, extended))
-      out.push(
-        ver_pre(v.major, v.minor, v.patch, increment_last_numeric(v.prerelease)),
-      )
-    }
+/// The smallest release version at or after a lower bound: a
+/// pre-release bound rounds up to its own release (`>1.2.3-alpha`
+/// admits 1.2.3), an exclusive release bound moves to the next patch,
+/// an inclusive one stays put.
+fn smallest_release_at_or_after(v : Version, inclusive : Bool) -> Version {
+  if v.prerelease.length() > 0 {
+    return ver(v.major, v.minor, v.patch)
   }
-  out
+  if inclusive {
+    return v
+  }
+  ver(v.major, v.minor, v.patch + 1)
 }
 
 ///|
-/// Whether some version satisfies this comparator set: the set is
-/// empty (matches every release), or one of its candidate versions
-/// satisfies it. Bounds alone cannot decide this for pre-release
-/// intervals (e.g. `>1.2.3 <1.2.4` has non-contradictory bounds but
-/// admits nothing, because its only in-between versions are
-/// pre-releases no comparator admits), so the candidates are tested
-/// with the real satisfaction check, admission rule included.
+/// Whether the pre-releases of core (a, b, c) contain a version
+/// satisfying a set whose interval is `iv`: the pre-releases of one
+/// core fill the half-open interval [c-0, c), so a witness exists
+/// exactly when that interval meets the set's bounds (a witness at a
+/// shared endpoint counts only when both ends include it).
+fn core_has_witness(iv : Interval, a : Int32, b : Int32, c : Int32) -> Bool {
+  let t0 = ver_pre(a, b, c, ["0"])
+  let trel = ver(a, b, c)
+  let (lo_v, lo_inc) = match iv.lower {
+    None => (t0, true)
+    Some(bound) => {
+      let ord = compare(bound.version, t0)
+      if ord > 0 {
+        (bound.version, bound.inclusive)
+      } else if ord < 0 {
+        (t0, true)
+      } else {
+        (t0, bound.inclusive)
+      }
+    }
+  }
+  let (hi_v, hi_inc) = match iv.upper {
+    None => (trel, false)
+    Some(bound) => {
+      let ord = compare(bound.version, trel)
+      if ord < 0 {
+        (bound.version, bound.inclusive)
+      } else {
+        (trel, false)
+      }
+    }
+  }
+  let ord = compare(lo_v, hi_v)
+  ord < 0 || (ord == 0 && lo_inc && hi_inc)
+}
+
+///|
+/// Whether some version satisfies this comparator set, decided exactly
+/// from the set's interval, without sampling candidate versions: an
+/// `=` comparator pins the set to one version, which is tested
+/// directly; otherwise a release witness exists exactly when the
+/// smallest release at or after the lower bound still meets the upper
+/// bound, and a pre-release witness exists exactly when the
+/// pre-releases of some core the set admits meet the bounds.
+/// (The earlier candidate-sampling version missed witnesses that sit
+/// below every comparator version -- e.g. `<1.2.3` admits 0.0.0 -- and
+/// witnesses between adjacent pre-release identifiers -- e.g.
+/// `>1.2.3-alpha <1.2.3-alpha.1` admits 1.2.3-alpha.0.)
 fn set_has_witness(set : Array[Comparator]) -> Bool {
   if set.length() == 0 {
     return true
   }
-  if interval_contradictory(set_interval(set)) {
-    return false
+  // An `=` comparator pins the set to a single version.
+  let mut pinned : Version? = None
+  for c in set {
+    if c.op == OpEq {
+      match pinned {
+        None => pinned = Some(c.version)
+        Some(p) => if compare(p, c.version) != 0 { return false }
+      }
+    }
   }
-  for v in candidate_versions(set) {
-    if set_satisfies(set, v) {
+  match pinned {
+    Some(v) => return set_satisfies(set, v)
+    None => ()
+  }
+  let iv = set_interval(set)
+  // Release witness: the smallest release at or after the lower bound.
+  let low_v = match iv.lower {
+    None => ver(0, 0, 0)
+    Some(b) => smallest_release_at_or_after(b.version, b.inclusive)
+  }
+  let release_ok = match iv.upper {
+    None => true
+    Some(b) => {
+      let ord = compare(low_v, b.version)
+      ord < 0 || (ord == 0 && b.inclusive)
+    }
+  }
+  if release_ok {
+    return true
+  }
+  // Pre-release witnesses, one admitted core at a time.
+  for core in admitted_cores(set) {
+    let (a, b, c) = core
+    if core_has_witness(iv, a, b, c) {
       return true
     }
   }
@@ -364,51 +414,22 @@ pub fn Range::is_empty(self : Range) -> Bool {
 }
 
 ///|
-/// Whether this set admits a pre-release of the given core: some
-/// candidate pre-release of that core satisfies the set (bounds and
-/// admission rule both applied).
+/// Whether this set admits a pre-release of the given core: the core
+/// must be named with a pre-release by one of the set's comparators
+/// (the node-semver admission rule), and the core's pre-releases
+/// [c-0, c) must meet the set's bounds. (The earlier sampling version
+/// never tested the comparator's own version, so e.g. `*` was wrongly
+/// said to contain `1.2.3-alpha`.)
 fn set_admits_prerelease_of_core(
   set : Array[Comparator],
   major : Int32,
   minor : Int32,
   patch : Int32,
 ) -> Bool {
-  let candidates = [
-    ver_pre(major, minor, patch, ["0"]),
-    ver_pre(major, minor, patch, ["zzzzzz"]),
-  ]
-  for v in candidates {
-    if set_satisfies(set, v) {
-      return true
-    }
+  if !core_in_list(admitted_cores(set), major, minor, patch) {
+    return false
   }
-  for c in set {
-    if c.version.prerelease.length() > 0 &&
-      c.version.major == major &&
-      c.version.minor == minor &&
-      c.version.patch == patch {
-      let extended : Array[String] = []
-      for id in c.version.prerelease {
-        extended.push(id)
-      }
-      extended.push("1")
-      if set_satisfies(set, ver_pre(major, minor, patch, extended)) {
-        return true
-      }
-      if set_satisfies(
-          set,
-          ver_pre(
-            major,
-            minor,
-            patch,
-            increment_last_numeric(c.version.prerelease),
-          ),
-        ) {
-        return true
-      }
-    }
-  }
-  false
+  core_has_witness(set_interval(set), major, minor, patch)
 }
 
 ///|
