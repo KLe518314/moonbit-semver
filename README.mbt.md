@@ -125,34 +125,54 @@ MoonBit 核心库。
 
 12 月初审指出“近期维护的生态库已覆盖其核心范围能力”，即
 [python123/moondepsolve v0.3.1](https://mooncakes.io/docs/python123/moondepsolve@0.3.1)。
-2026-12-05 逐项核实其公开 API 表（19 个函数）与 4 个源文件
+2026-12-06 复核发现该库已出维护版
+[python123-ops/moondepsolve v0.4.0](https://mooncakes.io/docs/python123-ops/moondepsolve@0.4.0)
+（新命名空间，旧包保留）。逐项核实 v0.4.0 的公开 API 表与 4 个源文件
 （`moondepsolve.mbt`、`conflict_report.mbt`、`dependency_graph.mbt`、
-`upgrade_plan.mbt`）后，对照如下——只写核实过的差异：
+`upgrade_plan.mbt`）后确认：**v0.4.0 与 v0.3.1 是同一套 19 个公开函数，
+没有新增范围代数能力**——改动只是维护项（MoonBit 0.10.19 适配、数值
+溢出 / 前导零 / 畸形预发布标识符修复、范围边界溢出检查）。对照如下——
+只写核实过的差异：
 
-| 能力 | python123/moondepsolve v0.3.1 | suncoke/semver 0.2.0 |
+| 能力 | python123/moondepsolve v0.3.1 与 python123-ops/moondepsolve v0.4.0（公开 API 相同） | suncoke/semver 0.2.0 |
 | --- | --- | --- |
 | 版本解析 / 比较 | `parse_version` / `format_version` / `compare_version` | `parse` / `compare` / `to_string`，另有 `eq` / `ne` / `le` / `ge` / `compare_to` / `is_stable` / `sort` |
 | 范围解析 / 匹配 | `parse_req` / `matches`；`VersionReq` 只有一组 `comparators`，无 `||` 并集结构 | `Range::parse` / `satisfies`，支持 `||` 并集 |
+| 预发布准入规则 | `matches` 按比较器直接匹配，**不加 npm 风格预发布排除**（其 README 原文）；不支持 `||`、连字符范围、裸 `*` | `satisfies` 严格执行 node-semver 准入规则：预发布版本只在某比较器点名同一 `major.minor.patch` 的预发布时才被接纳 |
 | 版本递增 bump | 无（19 个公开函数与 4 个源文件里都没有） | 有：`bump_major` / `bump_minor` / `bump_patch` / `bump_prerelease` / `next_prerelease` / `bump_build` / `with_prerelease` / `with_build` |
 | 范围代数 | 无（无 `intersect` / `union` / `is_empty` / `contains` / `min_satisfying` / `max_satisfying`） | 有：`intersect` / `union` / `is_empty` / `contains` / `min_satisfying` / `max_satisfying` |
 | 范围渲染往返 | 无 `format_req`（只有 `format_version`） | `Range::to_string`，渲染后重解析，满足性不变 |
 | 判空 `is_empty` | 无该公开函数 | 有：区间 + 预发布准入精确判定 |
 | 依赖求解 | 有 `resolve`，另有升级规划 `plan_upgrade`、冲突报告、依赖图（文本 / DOT）、lock 解析 | 无求解器——本库是范围层；求解由姊妹项目 `suncoke/depsolve` 提供，它以本库为范围引擎 |
 | CLI | `cmd/cli`：`resolve` / `plan`（读 registry / lock 文件） | `cmd/main`：`bump` / `satisfies` / `range`（`intersect` / `union` / `empty` / `contains`）演示子命令 |
-| 验证方式 | CI（测试 / 格式化 / CLI 回归） | 与 node-semver（`semver@7.8.6`）差分测试：111 个范围 × 960 个版本，全部一致 |
+| 验证方式 | CI（测试 / 格式化 / CLI 回归） | 与 node-semver（`semver@7.8.6`）差分测试：818 个范围 × 4680 个版本，全部一致 |
+
+12 月复审要求“结合相同输入、输出和下游用途说明与现有库的关系”。
+下表用**同一输入**对比两库的输出（moondepsolve 一栏按其 README
+原文与公开 API 表推断，未运行其代码）：
+
+| 相同输入 | moondepsolve v0.4.0 | suncoke/semver 0.2.0 | 下游用途的差别 |
+| --- | --- | --- | --- |
+| `matches` / `satisfies(1.5.0-beta, ">=1.0.0 <2.0.0")` | 真：比较器数值上都通过，不排除预发布 | 假：无比较器点名 `1.5.0` 的预发布 | 用它做求解会锁入 npm 认为不合规的预发布；本库 + depsolve 在此输入上报冲突 |
+| 范围 `^1.0.0 \|\| ^2.0.0` | 不支持 `||`（`VersionReq` 只有一组 comparators） | 解析为并集，`satisfies(2.5.0)` 为真 | “任一主版本都行”的约束只能用本库表达 |
+| 范围 `1.2.3 - 2.3.4` | 不支持连字符范围 | `>=1.2.3 <=2.3.4` | 同上 |
+| `is_empty(">1.2.3-alpha <1.2.3-alpha.0")` | 无该函数，无法回答 | 真（空） | 无法判断一个组合约束是否无解；本库可判定 |
+| `bump_minor(1.2.3)` | 无该函数 | `1.3.0` | 发布流程的版本递增需另写 |
+| 升级规划 / lock 解析 / DOT 依赖图 | 有 `plan_upgrade` / `parse_lock` / `format_graph_dot` | 无 | 这三项是 moondepsolve 的增量，本库没有——上表如实列出，不虚报 |
 
 定位：本库不是 moondepsolve 的重复，而是**复用关系之外的范围层扩展**——
 moondepsolve 是“解析器优先”的库（范围处理是为求解服务的手段），本库是
-独立的范围库（bump、范围代数、并集范围、渲染往返、精确判空），姊妹项目
-`suncoke/depsolve` 直接复用本库做它的范围引擎。moondepsolve 有的升级规划
-与 lock 解析，本库没有——上表如实列出，不虚报。
+独立的范围库（bump、范围代数、并集范围、渲染往返、精确判空、严格的
+node-semver 预发布准入），姊妹项目 `suncoke/depsolve` 直接复用本库做它
+的范围引擎。moondepsolve 有的升级规划与 lock 解析，本库没有。
 
 ## 范围语义：具体输入输出（与 node-semver 差分验证）
 
 12 月初审要求“用具体输入输出界定实际可用的范围语义”。下表每一行都
 以 node-semver（`semver@7.8.6`）为标准答案，用差分 harness
-（`~/workspace/hackathons/diff-harness/`，111 个范围 × 960 个版本、
-29 组交集、20 组包含、33 个非法范围）逐行核过；“本库结果”为修复后的实测：
+（`~/workspace/hackathons/diff-harness/`，第二轮 818 个范围 × 4680 个版本、
+325 组交集、26 组包含、46 个非法范围；第一轮 111 个范围 × 960 个版本
+仍全部一致）逐行核过；“本库结果”为修复后的实测：
 
 | # | 输入 | 按 node-semver 语义应有的结果 | 本库结果（修复后） | 说明 |
 | --- | --- | --- | --- | --- |
@@ -168,19 +188,33 @@ moondepsolve 是“解析器优先”的库（范围处理是为求解服务的�
 | 10 | `v1.2.3` / `>= 1.2.3` | 合法（`=1.2.3` / `>=1.2.3`） | 合法 | 旧代码拒绝 |
 | 11 | `^1.2.3` 与 `>=1.5.0 <2.0.0` 的交集 | 同时满足两侧的版本即 `>=1.5.0 <2.0.0` | `>=1.5.0 <2.0.0` | 交集规范化渲染 |
 | 12 | `=1.2.3-alpha` 与 `^1.0.0` 的交集 | 空（无版本同时满足两侧） | 空，渲染为 `<0.0.0-0` | 钉住预发布与正式版范围求交为空 |
+| 13 | 范围 `>1.2.3-alpha <1.2.3-alpha.0`，判空 | 空 | 空 | **第二轮修复**：旧代码误判为非空——预发布顺序不稠密，`L.0` 是 `L` 的直接后继，开区间 `(L, L.0)` 内没有任何预发布 |
+| 14 | 范围 `>1.2.3-0 <1.2.3-0.0`，判空 | 空 | 空 | 同上，数字标识符情形 |
+| 15 | 范围 `>1.2.3-alpha <1.2.3-alpha.0.0`，判空 | 非空，见证 `1.2.3-alpha.0` | 非空 | `(L, L.0)` 是唯一的空洞：多一位标识符，`L.0` 本身就落在区间内 |
+| 16 | 范围 `>=1.2.3-alpha <1.2.3-alpha.0`，判空 | 非空，见证 `1.2.3-alpha` | 非空 | 下界含端点时端点本身就是见证 |
+| 17 | 约束 `>=1.2.3\t<2.0.0`（制表符分隔） | 合法（`>=1.2.3 <2.0.0`） | 合法 | **第二轮修复**：旧代码只按空格切分，拒绝制表符分隔的比较器 |
+| 18 | 约束 `1.2.3\t-\t2.3.4`（制表符分隔的连字符范围） | 合法（`>=1.2.3 <=2.3.4`） | 合法 | 同上 |
+
+一点说明：第 18 行之外的 `contains` 有一处与 node-semver 的 `subset()`
+函数返回值不同，但不是本库的错：空范围在数学上是任何范围的子集，
+node 自己的 `subset` 注释也这么写（"the null set is a subset of
+everything"），只是它的空集检测只覆盖“下界高于上界”这一种空集，
+识别不出 `(L, L.0)` 这种空集，于是对 `*` 包含
+`>1.2.3-alpha <1.2.3-alpha.0` 返回了 false。本库的 `contains` 按
+空集即子集的语义返回真，与 node 的注释一致、与其实现的一处盲区不同。
 
 ## 测试
 
     moon test
 
-66 个测试全部通过，覆盖：解析合法/非法输入与边界情况、semver.org 第 11 条官方排序链、
+70 个测试全部通过，覆盖：解析合法/非法输入与边界情况、semver.org 第 11 条官方排序链、
 构建元数据忽略、`^`/`~`/通配/连字符/并集范围、预发布准入规则、
 `max_satisfying` / `min_satisfying`、范围规范化渲染的往返一致性、
 版本递增（含超长数字不溢出）、范围交集/并集/判空/包含（含仅预发布区间
 `>1.2.3 <1.2.4` 为空的边界情况）、校验构造与排序，以及内部辅助函数的白盒测试。
 
-有效 MoonBit 源码 1542 行（评审口径：非测试 `.mbt` 文件，去空行与 `//`
-注释行；`moon test` 通过 66 个测试）。
+有效 MoonBit 源码 1596 行（评审口径：非测试 `.mbt` 文件，去空行与 `//`
+注释行；`moon test` 通过 70 个测试）。
 
 ## English summary
 
@@ -190,7 +224,7 @@ ranges (caret, tilde, hyphen, wildcards, unions) with the pre-release
 admission rule, `max_satisfying` / `min_satisfying` resolution, range
 algebra (`intersect`, `union`, `is_empty`, `contains`), npm-style version
 bumping, and canonical range rendering. Zero dependencies. Run `moon test`
-(66 tests) and `moon run cmd/main` for a demo.
+(70 tests) and `moon run cmd/main` for a demo.
 
 ## License
 

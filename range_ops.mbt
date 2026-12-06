@@ -309,11 +309,44 @@ fn smallest_release_at_or_after(v : Version, inclusive : Bool) -> Version {
 }
 
 ///|
+/// Whether `hi` is the immediate successor of `lo` in pre-release
+/// order: `hi` is `lo` with one extra `"0"` identifier appended.
+/// Pre-release order is not dense at that point -- `L.0` is the
+/// smallest pre-release above `L` (any longer list starting with `L`
+/// is `>= L.0`, and anything differing from `L` earlier is either
+/// below `L` or above `L.0`) -- so the open interval `(L, L.0)`
+/// holds no pre-release at all. E.g. `>1.2.3-alpha <1.2.3-alpha.0`
+/// is empty, while `>1.2.3-alpha <1.2.3-alpha.0.0` is not (witness
+/// `1.2.3-alpha.0`). The earlier version of `core_has_witness`
+/// assumed density and wrongly reported such intervals non-empty.
+fn is_immediate_successor(lo : Version, hi : Version) -> Bool {
+  if lo.major != hi.major || lo.minor != hi.minor || lo.patch != hi.patch {
+    return false
+  }
+  let lo_pre = lo.prerelease
+  let hi_pre = hi.prerelease
+  if lo_pre.length() == 0 || hi_pre.length() != lo_pre.length() + 1 {
+    return false
+  }
+  if hi_pre[hi_pre.length() - 1] != "0" {
+    return false
+  }
+  for i in 0..<lo_pre.length() {
+    if hi_pre[i] != lo_pre[i] {
+      return false
+    }
+  }
+  true
+}
+
+///|
 /// Whether the pre-releases of core (a, b, c) contain a version
 /// satisfying a set whose interval is `iv`: the pre-releases of one
 /// core fill the half-open interval [c-0, c), so a witness exists
 /// exactly when that interval meets the set's bounds (a witness at a
-/// shared endpoint counts only when both ends include it).
+/// shared endpoint counts only when both ends include it) -- except
+/// for the one non-dense point: an open interval `(L, L.0)` holds no
+/// pre-release (see `is_immediate_successor`).
 fn core_has_witness(iv : Interval, a : Int32, b : Int32, c : Int32) -> Bool {
   let t0 = ver_pre(a, b, c, ["0"])
   let trel = ver(a, b, c)
@@ -342,7 +375,19 @@ fn core_has_witness(iv : Interval, a : Int32, b : Int32, c : Int32) -> Bool {
     }
   }
   let ord = compare(lo_v, hi_v)
-  ord < 0 || (ord == 0 && lo_inc && hi_inc)
+  if ord > 0 {
+    return false
+  }
+  if ord == 0 {
+    return lo_inc && hi_inc
+  }
+  // lo < hi: an endpoint is itself the witness when included; with
+  // both ends excluded the witness must sit strictly inside, and
+  // there is none when the interval is exactly (L, L.0).
+  if !lo_inc && !hi_inc && is_immediate_successor(lo_v, hi_v) {
+    return false
+  }
+  true
 }
 
 ///|

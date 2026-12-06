@@ -356,15 +356,18 @@ fn parse_set(set_str : String) -> Result[Array[Comparator], String] {
   if hyphen_parts.length() > 2 {
     return Err("malformed hyphen range: " + trimmed)
   }
+  // A hyphen range separated by other whitespace (tabs, newlines):
+  // node-semver accepts `1.2.3\t-\t2.3.4` as a hyphen range.
+  let tokens = split_whitespace(trimmed)
+  if tokens.length() == 3 && tokens[1] == "-" {
+    return desugar_hyphen(tokens[0], tokens[2])
+  }
   let out : Array[Comparator] = []
   // node-semver allows whitespace between an operator and its version
   // (`>= 1.2.3`, `> =1.2.3`): a token that is only an operator joins
   // with the token that follows it.
   let mut pending = ""
-  for token in split_str(trimmed, " ") {
-    if token.length() == 0 {
-      continue
-    }
+  for token in tokens {
     if token == ">=" ||
       token == "<=" ||
       token == ">" ||

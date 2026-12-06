@@ -132,3 +132,76 @@ test "review-parse: uppercase V and double v are rejected" {
   review_reject("V1.2.3")
   review_reject("vv1.2.3")
 }
+
+///|
+test "review2-is-empty: open prerelease interval (L, L.0) is empty" {
+  // Pre-release order is not dense: L.0 is the immediate successor of
+  // L, so an open interval (L, L.0) holds no pre-release at all.
+  // node-semver agrees: each of these matches nothing.
+  assert_true(review_range(">1.2.3-alpha <1.2.3-alpha.0").is_empty())
+  assert_true(review_range(">1.2.3-0 <1.2.3-0.0").is_empty())
+  assert_true(review_range(">1.2.3-alpha.1 <1.2.3-alpha.1.0").is_empty())
+  assert_true(review_range(">1.2.3-beta <1.2.3-beta.0").is_empty())
+  assert_true(review_range(">2.0.0-alpha <2.0.0-alpha.0").is_empty())
+  assert_true(review_range(">0.0.3-alpha <0.0.3-alpha.0").is_empty())
+  assert_true(
+    !review_range(">1.2.3-alpha <1.2.3-alpha.0").satisfies(
+      review_version("1.2.3-alpha.0"),
+    ),
+  )
+}
+
+///|
+test "review2-is-empty: (L, L.0) is the only gap -- neighbours are not empty" {
+  // Inclusive either end: the endpoint itself is the witness.
+  assert_true(!review_range(">=1.2.3-alpha <1.2.3-alpha.0").is_empty())
+  assert_true(
+    review_range(">=1.2.3-alpha <1.2.3-alpha.0").satisfies(
+      review_version("1.2.3-alpha"),
+    ),
+  )
+  assert_true(!review_range(">1.2.3-alpha <=1.2.3-alpha.0").is_empty())
+  assert_true(
+    review_range(">1.2.3-alpha <=1.2.3-alpha.0").satisfies(
+      review_version("1.2.3-alpha.0"),
+    ),
+  )
+  // One more identifier: L.0 itself sits strictly inside.
+  assert_true(!review_range(">1.2.3-alpha <1.2.3-alpha.0.0").is_empty())
+  assert_true(
+    review_range(">1.2.3-alpha <1.2.3-alpha.0.0").satisfies(
+      review_version("1.2.3-alpha.0"),
+    ),
+  )
+  assert_true(!review_range(">1.2.3-0 <1.2.3-0.0.0").is_empty())
+  assert_true(
+    review_range(">1.2.3-0 <1.2.3-0.0.0").satisfies(review_version("1.2.3-0.0")),
+  )
+  // A union of two empty branches is empty; with a live branch it is not.
+  assert_true(
+    review_range(">1.2.3-alpha <1.2.3-alpha.0 || >2.0.0-alpha <2.0.0-alpha.0").is_empty(),
+  )
+  assert_true(
+    !review_range(">1.2.3-alpha <1.2.3-alpha.0 || >=1.0.0 <1.0.1").is_empty(),
+  )
+}
+
+///|
+test "review2-intersect: a gap interval intersected with anything stays empty" {
+  let gap = review_range(">1.2.3-alpha <1.2.3-alpha.0")
+  assert_true(gap.intersect(review_range(">=1.0.0")).is_empty())
+  assert_true(gap.intersect(review_range(">=1.2.3-alpha <1.2.3")).is_empty())
+  assert_true(gap.intersect(review_range(">=1.2.3-alpha.0 <1.2.3")).is_empty())
+  // The neighbouring non-gap interval does intersect: witness alpha.0.
+  let live = review_range(">1.2.3-alpha <1.2.3-alpha.0.0")
+  let cut = live.intersect(review_range(">=1.2.3-alpha.0 <1.2.3"))
+  assert_true(!cut.is_empty())
+  assert_true(cut.satisfies(review_version("1.2.3-alpha.0")))
+}
+
+///|
+test "review2-contains: an empty prerelease interval is contained everywhere" {
+  let gap = review_range(">1.2.3-alpha <1.2.3-alpha.0")
+  assert_true(review_range("*").contains(gap))
+  assert_true(review_range(">1.2.3-alpha <1.2.3-alpha.0.0").contains(gap))
+}

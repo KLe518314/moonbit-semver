@@ -56,6 +56,37 @@ fn split_str(s : String, sep : String) -> Array[String] {
 }
 
 ///|
+/// Split `s` on runs of whitespace (space, tab, newline, carriage
+/// return), dropping empty pieces. node-semver splits comparator
+/// lists on any whitespace run; splitting on `" "` only rejected a
+/// tab-separated range such as `>=1.2.3\t<2.0.0`.
+fn split_whitespace(s : String) -> Array[String] {
+  let parts : Array[String] = []
+  let mut start : Int32? = None
+  let n = s.length()
+  for i in 0..<n {
+    let c = s[i]
+    let is_ws = c == ' ' || c == '\t' || c == '\n' || c == '\r'
+    if is_ws {
+      match start {
+        Some(b) => {
+          parts.push(s.unsafe_substring(start=b, end=i))
+          start = None
+        }
+        None => ()
+      }
+    } else if start is None {
+      start = Some(i)
+    }
+  }
+  match start {
+    Some(b) => parts.push(s.unsafe_substring(start=b, end=n))
+    None => ()
+  }
+  parts
+}
+
+///|
 fn join_strings(parts : Array[String], sep : String) -> String {
   let mut out = ""
   for i, part in parts {
