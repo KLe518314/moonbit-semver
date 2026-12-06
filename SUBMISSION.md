@@ -14,7 +14,7 @@
 - 本期新增：`bump.mbt`（npm 风格版本递增）、`range_ops.mbt`（范围交集/并集/判空/包含、min_satisfying）、`version.mbt` 补全（比较、排序、is_stable、from_parts）、CLI 新增 `bump` / `satisfies` / `range` 子命令
 - 12 月修复（初审驳回后）：`is_empty` 由候选采样改为区间 + 预发布准入精确判定，`contains` 同步改精确，范围解析收紧（拒 `1.*.3` / `1.x-alpha` / `x-alpha` / 空构建元数据）并放宽（接受 `v` 前缀与运算符后空格）；14 个回归测试（`review_test.mbt`）+ moondepsolve 对照表与 12 行输入输出语义表见 README / 申报书
 - 12 月第二轮修复（复审驳回后，2026-12-06）：判空补上预发布顺序的唯一空洞——开区间 `(L, L.0)` 内无预发布，`>1.2.3-alpha <1.2.3-alpha.0` 等空区间不再误判为非空；范围解析按任意空白字符切分比较器（接受制表符分隔）；新增 4 个回归测试（`review2-`）+ moondepsolve v0.4.0 复核与“相同输入输出”对照表、6 行新语义表见 README / 申报书；第二轮差分 818 个范围 × 4680 个版本全部一致
-- 最新 commit：`df42ff2`（修复提交；另有本次 SUBMISSION.md 更新一笔提交在后）
+- 最新 commit：`0b148b1`（第二轮修复提交；另有本次 SUBMISSION.md 更新一笔提交在后）
 
 ## 填飞书报名问卷（约 3 分钟，kle 本人填）
 
