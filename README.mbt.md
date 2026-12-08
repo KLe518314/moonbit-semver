@@ -145,7 +145,7 @@ MoonBit 核心库。
 | 判空 `is_empty` | 无该公开函数 | 有：区间 + 预发布准入精确判定 |
 | 依赖求解 | 有 `resolve`，另有升级规划 `plan_upgrade`、冲突报告、依赖图（文本 / DOT）、lock 解析 | 无求解器——本库是范围层；求解由姊妹项目 `suncoke/depsolve` 提供，它以本库为范围引擎 |
 | CLI | `cmd/cli`：`resolve` / `plan`（读 registry / lock 文件） | `cmd/main`：`bump` / `satisfies` / `range`（`intersect` / `union` / `empty` / `contains`）演示子命令 |
-| 验证方式 | CI（测试 / 格式化 / CLI 回归） | 与 node-semver（`semver@7.8.6`）差分测试：1234 个范围 × 4680 个版本，全部一致 |
+| 验证方式 | CI（测试 / 格式化 / CLI 回归） | 与 node-semver（`semver@7.8.6`）差分测试：1277 个范围 × 4680 个版本，全部一致 |
 
 12 月复审要求“结合相同输入、输出和下游用途说明与现有库的关系”。
 下表用**同一输入**对比两库的输出（moondepsolve 一栏按其 README
@@ -170,8 +170,8 @@ node-semver 预发布准入），姊妹项目 `suncoke/depsolve` 直接复用本
 
 12 月初审要求“用具体输入输出界定实际可用的范围语义”。下表每一行都
 以 node-semver（`semver@7.8.6`）为标准答案，用差分 harness
-（`~/workspace/hackathons/diff-harness/`，第三轮 1234 个范围 × 4680 个版本、
-380 组交集、52 组包含、106 个非法范围；前两轮用例是其子集）逐行核过；
+（`~/workspace/hackathons/diff-harness/`，第三轮 1277 个范围 × 4680 个版本、
+382 组交集、55 组包含、115 个非法范围；前两轮用例是其子集）逐行核过；
 “本库结果”为修复后的实测：
 
 | # | 输入 | 按 node-semver 语义应有的结果 | 本库结果（修复后） | 说明 |
@@ -202,6 +202,7 @@ node-semver 预发布准入），姊妹项目 `suncoke/depsolve` 直接复用本
 | 24 | `*` 包含 `>1.2.3-alpha <1.2.3-alpha.0`？ | 否（node `subset()` 实际行为） | 否 | **第三轮修复**：旧代码按数学空集子集返回是；现与 node `subset()` 对齐 |
 | 25 | `*` 包含 `>*`？`>*` 包含 `<*`？ | 否；是 | 否；是 | `<0.0.0-0` 本身不被 `*` 包含，两个空运算符通配符互含 |
 | 26 | `^1.2.3` 包含 `>* \|\| ^1.2.3`？包含空洞区间 `\|\| ^1.2.3`？ | 是；否 | 是；否 | node 认定的 null 集在并集中被忽略，`(L, L.0)` 空洞不被忽略 |
+| 27 | `~>1.2.3` / `~>1.2` / `~>*` | `>=1.2.3 <1.3.0-0` / `>=1.2.0 <1.3.0-0` / `*` | 同左 | node 的 tilde 运算符是 `~>?`；旧代码拒绝 `~>` 拼写，现与 `~` 同义，`~>=1.2.3`、`~> =1.2.3` 亦合法，`~> = 1.2.3` 非法 |
 
 第三轮修复（2026-12-08）：复审指出 `>*` 被当成任意正式版、空子范围的
 包含判断与申报承诺不符，且组合约束 `^1.2.3 >=2.0.0-alpha` 会误收
@@ -210,22 +211,30 @@ node-semver 预发布准入），姊妹项目 `suncoke/depsolve` 直接复用本
 `contains` 按数学空集子集作答而非 node `subset()` 的实际行为。现已
 逐项对齐：`>*`、`<*` 为空，全部生成上界带 `-0`，`contains` 复刻
 node `subset()` 的判定（包括它对空子范围的实际返回值，如 `*` 不包含
-`(L, L.0)` 空洞与 `>*`）。第三轮差分 1234 个范围 × 4680 个版本、
-380 组交集、52 组包含、106 个非法范围全部一致（修复前 166 个
+`(L, L.0)` 空洞与 `>*`）。第三轮差分 1277 个范围 × 4680 个版本、
+382 组交集、55 组包含、115 个非法范围全部一致（修复前 166 个
 mismatch）。
+
+第三轮跟进（重交前自查）：node-semver 的 tilde 运算符是 `~>?`，
+`~>1.2.3` 与 `~1.2.3` 同义，旧代码拒绝这一拼写。现已对齐
+（`~>`、`~>=`、`~> =1.2.3`、`~ >1.2.3` 合法；`~>`、`~>>1.2.3`、
+`~> = 1.2.3` 非法），并扫过相邻拼写（`=v1.2.3`、`v1.2.x`、
+`1.2.3||2.0.0`、首尾空白、范围中构建元数据、连字符部分版本）
+均与 node 一致。差分 harness 扩到 1277 个范围 × 4680 个版本、
+382 组交集、55 组包含、115 个非法范围，全部一致。
 
 ## 测试
 
     moon test
 
-75 个测试全部通过，覆盖：解析合法/非法输入与边界情况、semver.org 第 11 条官方排序链、
+77 个测试全部通过，覆盖：解析合法/非法输入与边界情况、semver.org 第 11 条官方排序链、
 构建元数据忽略、`^`/`~`/通配/连字符/并集范围、预发布准入规则、
 `max_satisfying` / `min_satisfying`、范围规范化渲染的往返一致性、
 版本递增（含超长数字不溢出）、范围交集/并集/判空/包含（含仅预发布区间
 `>1.2.3 <1.2.4` 为空的边界情况）、校验构造与排序，以及内部辅助函数的白盒测试。
 
-有效 MoonBit 源码 1818 行（评审口径：非测试 `.mbt` 文件，去空行与 `//`
-注释行；`moon test` 通过 75 个测试）。
+有效 MoonBit 源码 1832 行（评审口径：非测试 `.mbt` 文件，去空行与 `//`
+注释行；`moon test` 通过 77 个测试）。
 
 ## English summary
 
@@ -235,7 +244,7 @@ ranges (caret, tilde, hyphen, wildcards, unions) with the pre-release
 admission rule, `max_satisfying` / `min_satisfying` resolution, range
 algebra (`intersect`, `union`, `is_empty`, `contains`), npm-style version
 bumping, and canonical range rendering. Zero dependencies. Run `moon test`
-(75 tests) and `moon run cmd/main` for a demo.
+(77 tests) and `moon run cmd/main` for a demo.
 
 ## License
 
