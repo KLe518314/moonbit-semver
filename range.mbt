@@ -81,6 +81,10 @@ priv enum CmpKind {
 
 ///|
 /// Split a comparator token into its kind and version text.
+/// node-semver's tilde operator is `~>?`: `~>1.2.3` is the same
+/// tilde-class range as `~1.2.3` (the RubyGems spelling), and the
+/// version text may carry leading `=` signs (`~>=1.2.3`, `~=1.2.3`,
+/// `^=1.2.3` are all accepted by node-semver).
 fn split_token(token : String) -> (CmpKind, String) {
   let n = token.length()
   if n >= 2 {
@@ -91,19 +95,33 @@ fn split_token(token : String) -> (CmpKind, String) {
     if two == "<=" {
       return (KLte, token.unsafe_substring(start=2, end=n))
     }
+    if two == "~>" {
+      return (KTilde, strip_eq_prefix(token.unsafe_substring(start=2, end=n)))
+    }
   }
   if n >= 1 {
     match token[0] {
       '>' => (KGt, token.unsafe_substring(start=1, end=n))
       '<' => (KLt, token.unsafe_substring(start=1, end=n))
       '=' => (KPlain, token.unsafe_substring(start=1, end=n))
-      '^' => (KCaret, token.unsafe_substring(start=1, end=n))
-      '~' => (KTilde, token.unsafe_substring(start=1, end=n))
+      '^' => (KCaret, strip_eq_prefix(token.unsafe_substring(start=1, end=n)))
+      '~' => (KTilde, strip_eq_prefix(token.unsafe_substring(start=1, end=n)))
       _ => (KPlain, token)
     }
   } else {
     (KPlain, token)
   }
+}
+
+///|
+/// Drop leading `=` signs from the version text after `~`, `~>` or
+/// `^` (node-semver's XRANGEPLAIN prefix is `[v=\s]*`).
+fn strip_eq_prefix(text : String) -> String {
+  let mut i = 0
+  while i < text.length() && text[i] == '=' {
+    i = i + 1
+  }
+  text.unsafe_substring(start=i, end=text.length())
 }
 
 ///|
@@ -382,13 +400,19 @@ fn parse_set(set_str : String) -> Result[Array[Comparator], String] {
   // with the token that follows it.
   let mut pending = ""
   for token in tokens {
+    // node-semver rejects `~> = 1.2.3` (a lone `=` after `~>`),
+    // while `~>=1.2.3` and `~> =1.2.3` are tilde ranges.
+    if token == "=" && pending == "~>" {
+      return Err("malformed tilde range: " + trimmed)
+    }
     if token == ">=" ||
       token == "<=" ||
       token == ">" ||
       token == "<" ||
       token == "=" ||
       token == "^" ||
-      token == "~" {
+      token == "~" ||
+      token == "~>" {
       pending = pending + token
       continue
     }
@@ -413,7 +437,7 @@ fn parse_set(set_str : String) -> Result[Array[Comparator], String] {
 ///
 /// Supported syntax: exact versions (`1.2.3`), `>` / `>=` / `<` / `<=`
 /// comparators, partial versions (`1.2`, `1`), wildcards (`1.2.x`, `*`),
-/// caret (`^`) and tilde (`~`) ranges, hyphen ranges (`A - B`), AND sets
+/// caret (`^`) and tilde (`~`, also spelled `~>`) ranges, hyphen ranges (`A - B`), AND sets
 /// separated by spaces, and `||` unions. Build metadata in a range is
 /// ignored, as in node-semver. Errors quote the offending range.
 pub fn Range::parse(input : String) -> Result[Range, String] {

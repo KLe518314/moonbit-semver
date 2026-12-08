@@ -307,3 +307,50 @@ test "review3-contains: pinned pre-release follows node subset" {
     review_range(">=1.2.3-alpha").contains(review_range("=1.2.3-beta")),
   )
 }
+
+///|
+test "review3-tilde-gt: ~> is the tilde operator (node-semver ~>?)" {
+  // Expansions verified against node-semver 7.8.6 validRange().
+  assert_eq(review_range("~>1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_eq(review_range("~>1.2").to_string(), ">=1.2.0 <1.3.0-0")
+  assert_eq(review_range("~>1").to_string(), ">=1.0.0 <2.0.0-0")
+  assert_eq(review_range("~> 1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_eq(review_range("~>1.2.x").to_string(), ">=1.2.0 <1.3.0-0")
+  assert_eq(review_range("~>*").to_string(), "*")
+  assert_eq(review_range("~>x").to_string(), "*")
+  assert_eq(
+    review_range("~>1.2.3-beta.2").to_string(),
+    ">=1.2.3-beta.2 <1.3.0-0",
+  )
+  assert_eq(review_range("~>v1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_eq(review_range("~>=1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_eq(review_range("~> =1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_eq(review_range("~ >1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_eq(review_range("~ > 1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_true(review_range("~>1.2.3").satisfies(review_version("1.2.9")))
+  assert_true(!review_range("~>1.2.3").satisfies(review_version("1.3.0")))
+  assert_true(!review_range("~>1.2.3").satisfies(review_version("1.2.2")))
+  review_reject("~>")
+  review_reject("~>>1.2.3")
+  review_reject("~> = 1.2.3")
+  review_reject("~>1.x-alpha")
+  review_reject("~>1.2.3+")
+  review_reject("^>1.2.3")
+}
+
+///|
+test "review3-adjacent-parse-forms: node-legal spellings stay legal" {
+  assert_eq(review_range("=v1.2.3").to_string(), "=1.2.3")
+  assert_eq(review_range("v1.2.x").to_string(), ">=1.2.0 <1.3.0-0")
+  assert_eq(review_range("1.2.3||2.0.0").to_string(), "=1.2.3 || =2.0.0")
+  assert_eq(review_range("  >=1.2.3  ").to_string(), ">=1.2.3")
+  assert_eq(
+    review_range("^1.2.3-beta.2").to_string(),
+    ">=1.2.3-beta.2 <2.0.0-0",
+  )
+  assert_eq(review_range("1.2.3+build").to_string(), "=1.2.3")
+  assert_eq(review_range(">=1.2.3+build").to_string(), ">=1.2.3")
+  assert_eq(review_range("1.2 - 2.3").to_string(), ">=1.2.0 <2.4.0-0")
+  assert_eq(review_range("1.2.3 - 2").to_string(), ">=1.2.3 <3.0.0-0")
+  assert_eq(review_range("1 - 2.3.4").to_string(), ">=1.0.0 <=2.3.4")
+}
