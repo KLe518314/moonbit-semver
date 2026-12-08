@@ -38,7 +38,7 @@
 ## 第一遍：逐条对规则
 
 - [x] **实质新增工作 / 重复不计入**（大赛规则）:本次修复是 2026-12-06 本期内新做的工作——`is_empty` 补上预发布顺序的唯一空洞（`is_immediate_successor`，新算法）、范围解析改为任意空白字符切分、4 个回归测试 + moondepsolve v0.4.0 复核与“相同输入输出”对照表、6 行新语义表、第二轮差分 harness（818 个范围 × 4680 个版本）。
-- [x] **范围语义与 node-semver 精确一致**：第二轮差分 harness（`~/workspace/hackathons/diff-harness/`，`cases2.mjs` / `oracle2.mjs` / `compare2.mjs`，node-semver `semver@7.8.6` 为标准答案）修复后全部一致——818 个范围 × 4680 个版本（满足性 / 判空 / max / min / 渲染往返）、325 组交集、26 组包含、46 个非法范围，`ALL MATCH`；第一轮 harness（111 × 960）重跑亦 `ALL MATCH`。`contains` 与 node `subset()` 的一处分歧已查清是 node 实现盲区（其空集检测识别不出 `(L, L.0)` 空集，其源码注释本身写明空集是任何集合的子集），本库按注释的语义实现，差分 harness 的 contains 预言已相应修正并注明原因。
+- [x] **范围语义与 node-semver 精确一致**：第二轮差分 harness（`~/workspace/hackathons/diff-harness/`，`cases2.mjs` / `oracle2.mjs` / `compare2.mjs`，node-semver `semver@7.8.6` 为标准答案）修复后全部一致——818 个范围 × 4680 个版本（满足性 / 判空 / max / min / 渲染往返）、325 组交集、26 组包含、46 个非法范围，`ALL MATCH`；第一轮 harness（111 × 960）重跑亦 `ALL MATCH`。`contains` 与 node `subset()` 的一处分歧已查清是 node 实现盲区（其空集检测识别不出 `(L, L.0)` 空集，其源码注释本身写明空集是任何集合的子集），本库按注释的语义实现，差分 harness 的 contains 预言已相应修正并注明原因。（第三轮已更正：contains 改按 node `subset()` 实际行为，见 2026-12-08 清单。）
 - [x] **生态库现状已复核**：moondepsolve v0.4.0（新命名空间 `python123-ops/moondepsolve`，mooncakes.io 与 GitHub README 均已读，公开 API 层，未运行其代码）与 v0.3.1 是同一套 19 个公开函数、4 个源文件，无 bump、无范围代数、无 `||`、无 `format_req`；改动只是维护项。评审说的“近期生态库已提供主要范围代数能力”与公开 API 不符——对照表与“相同输入输出”表如实写明双方各有什么（含本库没有的升级规划 / lock 解析 / DOT 图），并写明 moondepsolve 的 `matches` 按其 README 不加 npm 风格预发布排除这一语义边界。
 - [x] **不造假数据**：所有数字均出自工具输出——`moon test` 70/70、有效源码 1596 行（同一口径）；moondepsolve v0.4.0 对照出自 mooncakes.io 页面（2026-12-06 14:13 UTC 抓取，公开 API 表 19 个函数、4 个源文件）与 GitHub README。
 - [x] **无占位符**：文档中无 TODO / 待填项；SUBMISSION.md 的“最新 commit”一行按仓库惯例在修复提交之后另起一笔文档提交补 hash（见“待办”）。
@@ -60,3 +60,34 @@
 
 - 修复提交 push 后，另起一笔文档提交，把 SUBMISSION.md“最新 commit”一行补为本次修复提交的 hash（仓库此前也是这么做的）。
 - 飞书报名表重交：由主聊与 kle 处理。
+
+---
+
+# 修复查验清单 — 2026-12-08（12 月第二次复审驳回后，第三轮）
+
+按 `pre_submit_double_check` 技能：第一遍逐条对规则，第二遍核提交物本身。
+查验人：修复执行子代理；飞书报名表不在此列（改表由主聊处理）。
+
+## 第一遍：逐条对规则
+
+- [x] **实质新增工作 / 重复不计入**（大赛规则）：本次修复是 2026-12-08 本期内新做的工作——`>*` 空集展开、全部生成上界改 `<X.Y.Z-0`、`contains` 按 node `subset()` 实际判定重写、5 个 `review3-` 回归测试、8 行新语义表、第三轮差分 harness（1234 个范围 × 4680 个版本）。
+- [x] **范围语义与 node-semver 精确一致**：第三轮差分 harness（`cases3.mjs` / `oracle3.mjs` / `compare3.mjs`，node-semver `semver@7.8.6` 为标准答案，`contains` 预言直接用 node `subset()`、不再做数学修正）修复后全部一致——1234 个范围 × 4680 个版本（满足性 / 判空 / max / min / 渲染往返）、380 组交集、52 组包含、106 个非法范围，`ALL MATCH`；修复前基线 166 个 mismatch。评审反例逐条复现过：`>*` 旧判任意正式版、`^1.2.3 >=2.0.0-alpha` 旧收 `2.0.0-alpha`、`*` 旧含空洞区间，现均与 node 一致。
+- [x] **不造假数据**：所有数字均出自工具输出——`moon test` 75/75、有效源码 1818 行（同一口径：非测试 `.mbt` 去空行去 `//` 注释，含 `cmd/main`）。
+- [x] **无占位符**：文档中无 TODO / 待填项；SUBMISSION.md“最新 commit”一行按仓库惯例在修复提交之后另起一笔文档提交补 hash。
+- [x] **不碰飞书报名表**：未动；改表重交由主聊处理。
+- [x] **不碰无关文件**：只改本仓库文件；`cmd/difftest3/` harness 目录已删；`.github/`（未跟踪、与本次无关）未动。
+- [x] **不花钱**：本次修复无任何支出。
+
+## 第二遍：核提交物本身
+
+- [x] `moon test`：75/75 通过（70 原有 + 5 个 `review3-` 回归测试；`review2-contains` 期望已按 node 行为更正）。
+- [x] `moon check --deny-warn`：干净，无警告（harness 目录已删后再跑）。
+- [x] `moon fmt` 已跑；`moon info` 已跑，`.mbti` 无变化（新辅助函数均为 private，无公开 API 变化）。
+- [x] README 与申报书数字一致：1818 行、75 测试、27 提交；语义表扩到 26 行；第二轮 `contains` 空子范围旧说明已删除，改为第三轮对齐说明；渲染示例上界已改 `-0`。
+- [x] CHANGELOG 新增 2026-12-08 第三轮修复条目；SUBMISSION.md 测试数/行数/修复说明已同步。
+- [x] 差分 harness 第三轮输出已留档（`/tmp/diff3-compare.txt`，`ALL MATCH`；修复前 `/tmp/diff3-compare-prefix.txt`，166 个 mismatch）。
+
+## 待办（不属于本次修复）
+
+- 修复提交 push 后，另起一笔文档提交，把 SUBMISSION.md“最新 commit”一行补为本次修复提交的 hash。
+- 飞书报名表重交：由主聊处理。

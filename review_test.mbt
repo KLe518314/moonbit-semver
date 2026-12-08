@@ -200,8 +200,110 @@ test "review2-intersect: a gap interval intersected with anything stays empty" {
 }
 
 ///|
-test "review2-contains: an empty prerelease interval is contained everywhere" {
+test "review2-contains: empty prerelease interval follows node subset" {
+  // Corrected in round 3: node-semver subset() does not recognise
+  // the (L, L.0) gap as a null set, so `*` does not contain it;
+  // a wider pre-release interval of the same core does.
   let gap = review_range(">1.2.3-alpha <1.2.3-alpha.0")
-  assert_true(review_range("*").contains(gap))
+  assert_true(!review_range("*").contains(gap))
   assert_true(review_range(">1.2.3-alpha <1.2.3-alpha.0.0").contains(gap))
+}
+
+///|
+test "review3-operator-wildcard: >* and <* are empty, the rest are *" {
+  // node-semver expands `>*` / `<*` (and `>x` / `<X`) to `<0.0.0-0`;
+  // the old code treated `>*` as any release version.
+  for r_str in [">*", "<*", ">x", "<X", "> *"] {
+    let r = review_range(r_str)
+    assert_true(r.is_empty())
+    assert_true(!r.satisfies(review_version("0.0.0")))
+    assert_true(!r.satisfies(review_version("1.2.3")))
+    assert_true(!r.satisfies(review_version("2.0.0-alpha")))
+    match @semver.max_satisfying([review_version("1.2.3")], r) {
+      Some(_) => abort("max_satisfying \{r_str} should be None")
+      None => ()
+    }
+    match @semver.min_satisfying([review_version("1.2.3")], r) {
+      Some(_) => abort("min_satisfying \{r_str} should be None")
+      None => ()
+    }
+  }
+  for r_str in [">=*", "<=*", "=*", "^*", "~*", ">=x", "<=X"] {
+    let r = review_range(r_str)
+    assert_true(!r.is_empty())
+    assert_true(r.satisfies(review_version("1.2.3")))
+    assert_true(!r.satisfies(review_version("1.2.3-alpha")))
+  }
+}
+
+///|
+test "review3-caret-upper-bound: ^1.2.3 is >=1.2.3 <2.0.0-0" {
+  // The reviewer's example: with the old `<2.0.0` upper bound, the
+  // `>=2.0.0-alpha` comparator admitted 2.0.0-alpha through the
+  // pre-release rule and the combined constraint wrongly matched.
+  assert_eq(review_range("^1.2.3").to_string(), ">=1.2.3 <2.0.0-0")
+  let combined = review_range("^1.2.3 >=2.0.0-alpha")
+  assert_true(combined.is_empty())
+  assert_true(!combined.satisfies(review_version("2.0.0-alpha")))
+  assert_true(
+    review_range("^1.2.3").intersect(review_range(">=2.0.0-alpha")).is_empty(),
+  )
+  assert_true(review_range("^0.2.3 >=0.3.0-alpha").is_empty())
+  assert_true(review_range("^0.0.3 >=0.0.4-alpha").is_empty())
+  assert_true(!review_range("^1.2.3").satisfies(review_version("2.0.0-alpha")))
+  assert_true(review_range("^1.2.3").satisfies(review_version("1.9.9")))
+}
+
+///|
+test "review3-generated-upper-bounds: tilde, x-range, partial, hyphen use -0" {
+  assert_eq(review_range("~1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_eq(review_range("1.2.x").to_string(), ">=1.2.0 <1.3.0-0")
+  assert_eq(review_range("1.2.3 - 2.3").to_string(), ">=1.2.3 <2.4.0-0")
+  assert_true(review_range("~1.2.3 >=1.3.0-alpha").is_empty())
+  assert_true(review_range("1.2.x >=1.3.0-alpha").is_empty())
+  assert_true(review_range("1.x >=2.0.0-alpha").is_empty())
+  assert_true(review_range("<=1.2.x >=1.3.0-alpha").is_empty())
+  assert_true(review_range("<1.2.x >=1.2.0-alpha").is_empty())
+  assert_true(
+    review_range("1.2.3 - 2.3")
+    .intersect(review_range(">=2.4.0-alpha"))
+    .is_empty(),
+  )
+  assert_true(!review_range("~1.2.3").satisfies(review_version("1.3.0-alpha")))
+  assert_true(review_range("~1.2.3").satisfies(review_version("1.2.9")))
+}
+
+///|
+test "review3-contains: empty sub-range follows node subset exactly" {
+  let gap = review_range(">1.2.3-alpha <1.2.3-alpha.0")
+  // Not recognised as null by node: not contained in `*`.
+  assert_true(!review_range("*").contains(gap))
+  assert_true(!review_range("*").contains(review_range(">*")))
+  assert_true(!review_range("*").contains(review_range("<*")))
+  assert_true(!review_range("*").contains(review_range("<0.0.0-0")))
+  // Identical empty ranges, and recognised null sets, are contained.
+  assert_true(gap.contains(gap))
+  assert_true(review_range(">*").contains(review_range("<*")))
+  assert_true(review_range("*").contains(review_range(">2.0.0 <1.0.0")))
+  assert_true(review_range("*").contains(review_range("=1.2.3 =1.2.4")))
+  // Null sets inside a union are ignored; the gap set is not.
+  assert_true(review_range("^1.2.3").contains(review_range(">* || ^1.2.3")))
+  assert_true(
+    !review_range("^1.2.3").contains(
+      review_range(">1.2.3-alpha <1.2.3-alpha.0 || ^1.2.3"),
+    ),
+  )
+}
+
+///|
+test "review3-contains: pinned pre-release follows node subset" {
+  // node subset() checks the pin against each dom comparator as a
+  // range of its own, so `=1.2.3-beta` is not a subset of
+  // `>=1.2.3-alpha <1.2.3` even though it satisfies that range.
+  assert_true(
+    !review_range(">=1.2.3-alpha <1.2.3").contains(review_range("=1.2.3-beta")),
+  )
+  assert_true(
+    review_range(">=1.2.3-alpha").contains(review_range("=1.2.3-beta")),
+  )
 }

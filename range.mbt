@@ -58,6 +58,16 @@ fn ver_pre(
 }
 
 ///|
+/// The lowest pre-release of a core: generated upper bounds use
+/// `<X.Y.Z-0`, not `<X.Y.Z`, so a pre-release of the boundary core
+/// (admitted by another comparator in the set) cannot slip through.
+/// E.g. node-semver expands `^1.2.3` to `>=1.2.3 <2.0.0-0`, which is
+/// why `^1.2.3 >=2.0.0-alpha` matches nothing.
+fn ver_pre_zero(major : Int32, minor : Int32, patch : Int32) -> Version {
+  ver_pre(major, minor, patch, ["0"])
+}
+
+///|
 /// The comparator prefix of one token: `>=`, `^`, bare version, ...
 priv enum CmpKind {
   KPlain
@@ -224,11 +234,11 @@ fn desugar_token(token : String) -> Result[Array[Comparator], String] {
           out.push(cmp(OpEq, ver_pre(a, b, c, p.prerelease)))
         (Some(a), Some(b), None) => {
           out.push(cmp(OpGte, ver(a, b, 0)))
-          out.push(cmp(OpLt, ver(a, b + 1, 0)))
+          out.push(cmp(OpLt, ver_pre_zero(a, b + 1, 0)))
         }
         (Some(a), None, _) => {
           out.push(cmp(OpGte, ver(a, 0, 0)))
-          out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+          out.push(cmp(OpLt, ver_pre_zero(a + 1, 0, 0)))
         }
         _ => ()
       }
@@ -238,7 +248,10 @@ fn desugar_token(token : String) -> Result[Array[Comparator], String] {
           out.push(cmp(OpGt, ver_pre(a, b, c, p.prerelease)))
         (Some(a), Some(b), None) => out.push(cmp(OpGte, ver(a, b + 1, 0)))
         (Some(a), None, _) => out.push(cmp(OpGte, ver(a + 1, 0, 0)))
-        _ => ()
+        // `>*` / `>x` matches nothing, exactly like `<*`: node-semver
+        // expands both to `<0.0.0-0`. (`>=*`, `<=*`, `=*`, `^*`, `~*`
+        // are `*`.)
+        _ => out.push(cmp(OpLt, ver_pre_zero(0, 0, 0)))
       }
     KGte =>
       match p.major {
@@ -249,17 +262,18 @@ fn desugar_token(token : String) -> Result[Array[Comparator], String] {
       match (p.major, p.minor, p.patch) {
         (Some(a), Some(b), Some(c)) =>
           out.push(cmp(OpLt, ver_pre(a, b, c, p.prerelease)))
-        (Some(a), Some(b), None) => out.push(cmp(OpLt, ver(a, b, 0)))
-        (Some(a), None, _) => out.push(cmp(OpLt, ver(a, 0, 0)))
+        (Some(a), Some(b), None) => out.push(cmp(OpLt, ver_pre_zero(a, b, 0)))
+        (Some(a), None, _) => out.push(cmp(OpLt, ver_pre_zero(a, 0, 0)))
         // `<*` matches nothing: nothing is below 0.0.0-0.
-        _ => out.push(cmp(OpLt, ver_pre(0, 0, 0, ["0"])))
+        _ => out.push(cmp(OpLt, ver_pre_zero(0, 0, 0)))
       }
     KLte =>
       match (p.major, p.minor, p.patch) {
         (Some(a), Some(b), Some(c)) =>
           out.push(cmp(OpLte, ver_pre(a, b, c, p.prerelease)))
-        (Some(a), Some(b), None) => out.push(cmp(OpLt, ver(a, b + 1, 0)))
-        (Some(a), None, _) => out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+        (Some(a), Some(b), None) =>
+          out.push(cmp(OpLt, ver_pre_zero(a, b + 1, 0)))
+        (Some(a), None, _) => out.push(cmp(OpLt, ver_pre_zero(a + 1, 0, 0)))
         _ => ()
       }
     KCaret =>
@@ -267,24 +281,24 @@ fn desugar_token(token : String) -> Result[Array[Comparator], String] {
         (Some(a), Some(b), Some(c)) => {
           out.push(cmp(OpGte, ver_pre(a, b, c, p.prerelease)))
           if a > 0 {
-            out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+            out.push(cmp(OpLt, ver_pre_zero(a + 1, 0, 0)))
           } else if b > 0 {
-            out.push(cmp(OpLt, ver(0, b + 1, 0)))
+            out.push(cmp(OpLt, ver_pre_zero(0, b + 1, 0)))
           } else {
-            out.push(cmp(OpLt, ver(0, 0, c + 1)))
+            out.push(cmp(OpLt, ver_pre_zero(0, 0, c + 1)))
           }
         }
         (Some(a), Some(b), None) => {
           out.push(cmp(OpGte, ver(a, b, 0)))
           if a == 0 {
-            out.push(cmp(OpLt, ver(0, b + 1, 0)))
+            out.push(cmp(OpLt, ver_pre_zero(0, b + 1, 0)))
           } else {
-            out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+            out.push(cmp(OpLt, ver_pre_zero(a + 1, 0, 0)))
           }
         }
         (Some(a), None, _) => {
           out.push(cmp(OpGte, ver(a, 0, 0)))
-          out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+          out.push(cmp(OpLt, ver_pre_zero(a + 1, 0, 0)))
         }
         _ => ()
       }
@@ -292,15 +306,15 @@ fn desugar_token(token : String) -> Result[Array[Comparator], String] {
       match (p.major, p.minor, p.patch) {
         (Some(a), Some(b), Some(c)) => {
           out.push(cmp(OpGte, ver_pre(a, b, c, p.prerelease)))
-          out.push(cmp(OpLt, ver(a, b + 1, 0)))
+          out.push(cmp(OpLt, ver_pre_zero(a, b + 1, 0)))
         }
         (Some(a), Some(b), None) => {
           out.push(cmp(OpGte, ver(a, b, 0)))
-          out.push(cmp(OpLt, ver(a, b + 1, 0)))
+          out.push(cmp(OpLt, ver_pre_zero(a, b + 1, 0)))
         }
         (Some(a), None, _) => {
           out.push(cmp(OpGte, ver(a, 0, 0)))
-          out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+          out.push(cmp(OpLt, ver_pre_zero(a + 1, 0, 0)))
         }
         _ => ()
       }
@@ -310,7 +324,7 @@ fn desugar_token(token : String) -> Result[Array[Comparator], String] {
 
 ///|
 /// Desugar a hyphen range `A - B` (node-semver semantics):
-/// `1.2.3 - 2.3` means `>=1.2.3 <2.4.0`.
+/// `1.2.3 - 2.3` means `>=1.2.3 <2.4.0-0`.
 fn desugar_hyphen(
   from_text : String,
   to_text : String,
@@ -331,8 +345,8 @@ fn desugar_hyphen(
   match (to.major, to.minor, to.patch) {
     (Some(a), Some(b), Some(c)) =>
       out.push(cmp(OpLte, ver_pre(a, b, c, to.prerelease)))
-    (Some(a), Some(b), None) => out.push(cmp(OpLt, ver(a, b + 1, 0)))
-    (Some(a), None, _) => out.push(cmp(OpLt, ver(a + 1, 0, 0)))
+    (Some(a), Some(b), None) => out.push(cmp(OpLt, ver_pre_zero(a, b + 1, 0)))
+    (Some(a), None, _) => out.push(cmp(OpLt, ver_pre_zero(a + 1, 0, 0)))
     _ => ()
   }
   Ok(out)

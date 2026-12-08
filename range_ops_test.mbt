@@ -94,7 +94,7 @@ test "intersect of unions distributes over the sets" {
 ///|
 test "union admits either side" {
   let merged = must_range("^1.0.0").union(must_range("^2.0.0"))
-  assert_eq(merged.to_string(), ">=1.0.0 <2.0.0 || >=2.0.0 <3.0.0")
+  assert_eq(merged.to_string(), ">=1.0.0 <2.0.0-0 || >=2.0.0 <3.0.0-0")
   assert_true(merged.satisfies(parse_version("1.5.0")))
   assert_true(merged.satisfies(parse_version("2.5.0")))
   assert_true(!merged.satisfies(parse_version("3.0.0")))
@@ -197,6 +197,6 @@ test "intersect and union roundtrip through rendering" {
   assert_eq(rendered, ">=1.2.0 <1.8.0")
   assert_eq(must_range(rendered), merged)
   let joined = must_range("~1.2.0").union(must_range("~2.2.0"))
-  assert_eq(joined.to_string(), ">=1.2.0 <1.3.0 || >=2.2.0 <2.3.0")
+  assert_eq(joined.to_string(), ">=1.2.0 <1.3.0-0 || >=2.2.0 <2.3.0-0")
   assert_eq(must_range(joined.to_string()), joined)
 }

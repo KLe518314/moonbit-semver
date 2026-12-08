@@ -459,92 +459,342 @@ pub fn Range::is_empty(self : Range) -> Bool {
 }
 
 ///|
-/// Whether this set admits a pre-release of the given core: the core
-/// must be named with a pre-release by one of the set's comparators
-/// (the node-semver admission rule), and the core's pre-releases
-/// [c-0, c) must meet the set's bounds. (The earlier sampling version
-/// never tested the comparator's own version, so e.g. `*` was wrongly
-/// said to contain `1.2.3-alpha`.)
-fn set_admits_prerelease_of_core(
-  set : Array[Comparator],
-  major : Int32,
-  minor : Int32,
-  patch : Int32,
-) -> Bool {
-  if !core_in_list(admitted_cores(set), major, minor, patch) {
-    return false
-  }
-  core_has_witness(set_interval(set), major, minor, patch)
+/// The outcome of comparing one comparator set against another for
+/// containment, mirroring node-semver `subset()`'s actual behaviour:
+/// a set node recognises as the null set (contradictory bounds, two
+/// different pinned versions, or a pin outside its own bounds) is
+/// `SubsetNull` and is ignored inside a union; any other set is
+/// plainly contained or not. Note the consequence the December
+/// review cited: an empty set node does NOT recognise as null --
+/// the `(L, L.0)` pre-release gap, or `<0.0.0-0` itself -- is not
+/// automatically contained everywhere: `*` does not contain
+/// `>1.2.3-alpha <1.2.3-alpha.0` or `>*`, exactly as
+/// `subset(sub, '*')` answers in node-semver. (An earlier version
+/// answered by mathematical set inclusion and returned true there;
+/// the declared semantics is node-semver's, so this follows node.)
+priv enum SubsetResult {
+  SubsetYes
+  SubsetNo
+  SubsetNull
 }
 
 ///|
-/// Whether every version satisfying `s` also satisfies `t`: the
-/// interval of `t` covers the interval of `s`, and every pre-release
-/// core `s` admits inside its own interval is also admitted by `t`.
-/// Coverage is decided per set pair: a range whose coverage is split
-/// across several sets of the other range is not recognised, and
-/// `contains` conservatively answers `false` for it.
-fn set_covers(t : Array[Comparator], s : Array[Comparator]) -> Bool {
-  let iv_t = set_interval(t)
-  let iv_s = set_interval(s)
-  // Lower end: t must start at or below s, and must include the
-  // boundary point whenever s does.
-  match (iv_t.lower, iv_s.lower) {
-    (None, None) => ()
-    (Some(_), None) => return false
-    (None, Some(_)) => ()
-    (Some(lo), Some(lo_s)) => {
-      let ord = compare(lo.version, lo_s.version)
+/// Whether a comparator is the canonical null-set comparator
+/// `<0.0.0-0` (what `>*` and `<*` expand to).
+fn is_null_comparator(c : Comparator) -> Bool {
+  c.op == OpLt &&
+  c.version.major == 0 &&
+  c.version.minor == 0 &&
+  c.version.patch == 0 &&
+  c.version.prerelease.length() == 1 &&
+  c.version.prerelease[0] == "0"
+}
+
+///|
+/// Normalise one set the way node-semver's range parser does before
+/// `subset()` sees it: a set containing `<0.0.0-0` collapses to just
+/// that comparator, `>=0.0.0` is dropped (it is the ANY comparator),
+/// and duplicate comparators are removed. An empty result is ANY
+/// (matches every release version).
+fn normalize_subset_set(set : Array[Comparator]) -> Array[Comparator] {
+  for c in set {
+    if is_null_comparator(c) {
+      return [c]
+    }
+  }
+  let out : Array[Comparator] = []
+  for c in set {
+    let is_gte_zero = c.op == OpGte &&
+      c.version.major == 0 &&
+      c.version.minor == 0 &&
+      c.version.patch == 0 &&
+      c.version.prerelease.length() == 0
+    if is_gte_zero {
+      continue
+    }
+    let mut seen = false
+    for d in out {
+      if d == c {
+        seen = true
+      }
+    }
+    if !seen {
+      out.push(c)
+    }
+  }
+  out
+}
+
+///|
+/// Normalise a range's sets for containment: null sets are dropped
+/// from a union that has any other set, and an ANY set absorbs the
+/// whole union -- both as node-semver's parser does.
+fn normalize_subset_range(r : Range) -> Array[Array[Comparator]] {
+  let sets : Array[Array[Comparator]] = []
+  for set in r.sets {
+    sets.push(normalize_subset_set(set))
+  }
+  if sets.length() <= 1 {
+    return sets
+  }
+  let kept : Array[Array[Comparator]] = []
+  for set in sets {
+    if !(set.length() == 1 && is_null_comparator(set[0])) {
+      kept.push(set)
+    }
+  }
+  if kept.length() == 0 {
+    return [sets[0]]
+  }
+  if kept.length() > 1 {
+    for set in kept {
+      if set.length() == 0 {
+        return [set]
+      }
+    }
+  }
+  kept
+}
+
+///|
+/// The stricter of two lower-bound comparators (`>` beats `>=` on
+/// the same version).
+fn higher_lower_comparator(a : Comparator?, b : Comparator) -> Comparator {
+  match a {
+    None => b
+    Some(x) => {
+      let ord = compare(x.version, b.version)
       if ord > 0 {
-        return false
-      }
-      if ord == 0 && lo_s.inclusive && !lo.inclusive {
-        return false
-      }
-    }
-  }
-  // Upper end, symmetric.
-  match (iv_t.upper, iv_s.upper) {
-    (None, None) => ()
-    (Some(_), None) => return false
-    (None, Some(_)) => ()
-    (Some(hi), Some(hi_s)) => {
-      let ord = compare(hi.version, hi_s.version)
-      if ord < 0 {
-        return false
-      }
-      if ord == 0 && hi_s.inclusive && !hi.inclusive {
-        return false
+        x
+      } else if ord < 0 {
+        b
+      } else if b.op == OpGt && x.op == OpGte {
+        b
+      } else {
+        x
       }
     }
   }
-  // Pre-release admission: every core s admits inside its interval
-  // must be admitted by t as well.
-  let admitted_t = admitted_cores(t)
-  for core in admitted_cores(s) {
-    let (a, b, c) = core
-    if set_admits_prerelease_of_core(s, a, b, c) &&
-      !core_in_list(admitted_t, a, b, c) {
-      return false
-    }
-  }
-  true
 }
 
 ///|
-/// Whether every version satisfying `other` also satisfies this range.
-/// Each set of `other` must be covered by a single set of this range
-/// (see `set_covers`); split coverage across several sets answers
-/// `false`.
-pub fn Range::contains(self : Range, other : Range) -> Bool {
-  for s in other.sets {
-    let mut covered = false
-    for t in self.sets {
-      if set_covers(t, s) {
-        covered = true
+/// The stricter of two upper-bound comparators (`<` beats `<=` on
+/// the same version).
+fn lower_upper_comparator(a : Comparator?, b : Comparator) -> Comparator {
+  match a {
+    None => b
+    Some(x) => {
+      let ord = compare(x.version, b.version)
+      if ord < 0 {
+        x
+      } else if ord > 0 {
+        b
+      } else if b.op == OpLt && x.op == OpLte {
+        b
+      } else {
+        x
       }
     }
-    if !covered {
+  }
+}
+
+///|
+/// Whether one comparator set is contained in another, following
+/// node-semver `subset()`'s simple-range rules (see `SubsetResult`).
+fn simple_subset(
+  sub_in : Array[Comparator],
+  dom_in : Array[Comparator],
+) -> SubsetResult {
+  let mut sub = sub_in
+  let mut dom = dom_in
+  // ANY (empty set) on either side becomes `>=0.0.0`.
+  if sub.length() == 0 {
+    if dom.length() == 0 {
+      return SubsetYes
+    }
+    sub = [cmp(OpGte, ver(0, 0, 0))]
+  }
+  if dom.length() == 0 {
+    dom = [cmp(OpGte, ver(0, 0, 0))]
+  }
+  let eq_versions : Array[Version] = []
+  let mut gt : Comparator? = None
+  let mut lt : Comparator? = None
+  for c in sub {
+    match c.op {
+      OpGt | OpGte => gt = Some(higher_lower_comparator(gt, c))
+      OpLt | OpLte => lt = Some(lower_upper_comparator(lt, c))
+      OpEq => {
+        let mut seen = false
+        for v in eq_versions {
+          if compare(v, c.version) == 0 &&
+            v.prerelease.length() == c.version.prerelease.length() {
+            seen = true
+          }
+        }
+        if !seen {
+          eq_versions.push(c.version)
+        }
+      }
+    }
+  }
+  if eq_versions.length() > 1 {
+    return SubsetNull
+  }
+  let mut gtlt_is_zero = false
+  match (gt, lt) {
+    (Some(g), Some(l)) => {
+      let ord = compare(g.version, l.version)
+      if ord > 0 || (ord == 0 && !(g.op == OpGte && l.op == OpLte)) {
+        return SubsetNull
+      }
+      gtlt_is_zero = ord == 0
+    }
+    _ => ()
+  }
+  if eq_versions.length() == 1 {
+    let v = eq_versions[0]
+    match gt {
+      Some(g) => if !set_satisfies([g], v) { return SubsetNull }
+      None => ()
+    }
+    match lt {
+      Some(l) => if !set_satisfies([l], v) { return SubsetNull }
+      None => ()
+    }
+    for c in dom {
+      if !set_satisfies([c], v) {
+        return SubsetNo
+      }
+    }
+    return SubsetYes
+  }
+  // A pre-release bound in the sub range needs a comparator in the
+  // dom range naming a pre-release of the same core, or the dom
+  // range does not admit those pre-releases. Exception: `<X.Y.Z-0`
+  // admits no pre-release of its own core, so it needs none.
+  let mut need_gt_pre : (Int32, Int32, Int32)? = None
+  match gt {
+    Some(g) =>
+      if g.version.prerelease.length() > 0 {
+        need_gt_pre = Some((g.version.major, g.version.minor, g.version.patch))
+      }
+    None => ()
+  }
+  let mut need_lt_pre : (Int32, Int32, Int32)? = None
+  match lt {
+    Some(l) =>
+      if l.version.prerelease.length() > 0 &&
+        !(l.op == OpLt &&
+        l.version.prerelease.length() == 1 &&
+        l.version.prerelease[0] == "0") {
+        need_lt_pre = Some((l.version.major, l.version.minor, l.version.patch))
+      }
+    None => ()
+  }
+  let mut has_dom_gt = false
+  let mut has_dom_lt = false
+  for c in dom {
+    if c.op == OpGt || c.op == OpGte {
+      has_dom_gt = true
+    }
+    if c.op == OpLt || c.op == OpLte {
+      has_dom_lt = true
+    }
+    match gt {
+      Some(g) => {
+        match need_gt_pre {
+          Some(core) => {
+            let (a, b, d) = core
+            if c.version.prerelease.length() > 0 &&
+              c.version.major == a &&
+              c.version.minor == b &&
+              c.version.patch == d {
+              need_gt_pre = None
+            }
+          }
+          None => ()
+        }
+        if c.op == OpGt || c.op == OpGte {
+          let higher = higher_lower_comparator(Some(g), c)
+          if higher == c && !(higher == g) {
+            return SubsetNo
+          }
+        } else if g.op == OpGte && !comparator_test(c, g.version) {
+          return SubsetNo
+        }
+      }
+      None => ()
+    }
+    match lt {
+      Some(l) => {
+        match need_lt_pre {
+          Some(core) => {
+            let (a, b, d) = core
+            if c.version.prerelease.length() > 0 &&
+              c.version.major == a &&
+              c.version.minor == b &&
+              c.version.patch == d {
+              need_lt_pre = None
+            }
+          }
+          None => ()
+        }
+        if c.op == OpLt || c.op == OpLte {
+          let lower = lower_upper_comparator(Some(l), c)
+          if lower == c && !(lower == l) {
+            return SubsetNo
+          }
+        } else if l.op == OpLte && !comparator_test(c, l.version) {
+          return SubsetNo
+        }
+      }
+      None => ()
+    }
+    if c.op == OpEq && (gt is Some(_) || lt is Some(_)) && !gtlt_is_zero {
+      return SubsetNo
+    }
+  }
+  // A one-sided sub range is not contained in a dom range bounded
+  // only on the other side.
+  if gt is Some(_) && has_dom_lt && lt is None && !gtlt_is_zero {
+    return SubsetNo
+  }
+  if lt is Some(_) && has_dom_gt && gt is None && !gtlt_is_zero {
+    return SubsetNo
+  }
+  if need_gt_pre is Some(_) || need_lt_pre is Some(_) {
+    return SubsetNo
+  }
+  SubsetYes
+}
+
+///|
+/// Whether this range contains `other`, with node-semver
+/// `subset(other, this)` semantics: each set of `other` must be
+/// contained in a single set of this range (split coverage across
+/// several sets answers `false`), recognised null sets inside a
+/// union are ignored, and an empty set node does not recognise as
+/// null -- e.g. `>1.2.3-alpha <1.2.3-alpha.0`, or `>*` -- is not
+/// contained in `*` (see `SubsetResult`).
+pub fn Range::contains(self : Range, other : Range) -> Bool {
+  let dom_sets = normalize_subset_range(self)
+  let sub_sets = normalize_subset_range(other)
+  let mut saw_non_null = false
+  for sub in sub_sets {
+    let mut covered = false
+    for dom in dom_sets {
+      match simple_subset(sub, dom) {
+        SubsetYes => {
+          saw_non_null = true
+          covered = true
+          break
+        }
+        SubsetNo => saw_non_null = true
+        SubsetNull => ()
+      }
+    }
+    if !covered && saw_non_null {
       return false
     }
   }
