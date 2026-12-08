@@ -82,9 +82,9 @@ priv enum CmpKind {
 ///|
 /// Split a comparator token into its kind and version text.
 /// node-semver's tilde operator is `~>?`: `~>1.2.3` is the same
-/// tilde-class range as `~1.2.3` (the RubyGems spelling), and the
-/// version text may carry leading `=` signs (`~>=1.2.3`, `~=1.2.3`,
-/// `^=1.2.3` are all accepted by node-semver).
+/// tilde-class range as `~1.2.3` (the RubyGems spelling). Any
+/// leading `v`/`=` junk in the version text is handled by
+/// `parse_partial`, whose rules depend on the kind.
 fn split_token(token : String) -> (CmpKind, String) {
   let n = token.length()
   if n >= 2 {
@@ -96,7 +96,7 @@ fn split_token(token : String) -> (CmpKind, String) {
       return (KLte, token.unsafe_substring(start=2, end=n))
     }
     if two == "~>" {
-      return (KTilde, strip_eq_prefix(token.unsafe_substring(start=2, end=n)))
+      return (KTilde, token.unsafe_substring(start=2, end=n))
     }
   }
   if n >= 1 {
@@ -104,24 +104,13 @@ fn split_token(token : String) -> (CmpKind, String) {
       '>' => (KGt, token.unsafe_substring(start=1, end=n))
       '<' => (KLt, token.unsafe_substring(start=1, end=n))
       '=' => (KPlain, token.unsafe_substring(start=1, end=n))
-      '^' => (KCaret, strip_eq_prefix(token.unsafe_substring(start=1, end=n)))
-      '~' => (KTilde, strip_eq_prefix(token.unsafe_substring(start=1, end=n)))
+      '^' => (KCaret, token.unsafe_substring(start=1, end=n))
+      '~' => (KTilde, token.unsafe_substring(start=1, end=n))
       _ => (KPlain, token)
     }
   } else {
     (KPlain, token)
   }
-}
-
-///|
-/// Drop leading `=` signs from the version text after `~`, `~>` or
-/// `^` (node-semver's XRANGEPLAIN prefix is `[v=\s]*`).
-fn strip_eq_prefix(text : String) -> String {
-  let mut i = 0
-  while i < text.length() && text[i] == '=' {
-    i = i + 1
-  }
-  text.unsafe_substring(start=i, end=text.length())
 }
 
 ///|
@@ -147,14 +136,36 @@ fn parse_component(s : String) -> Result[Int32?, String] {
 }
 
 ///|
-fn parse_partial(text : String) -> Result[Partial, String] {
-  // node-semver accepts one leading lowercase `v` (`v1.2.3`); `V`
-  // and `vv` are rejected.
-  let stripped = if text.length() > 0 && text[0] == 'v' {
-    text.unsafe_substring(start=1, end=text.length())
-  } else {
-    text
+
+///|
+/// Parse the version text of one comparator (or one hyphen-range
+/// side), following node-semver's two grammar paths:
+///
+/// - Tilde/caret ranges and hyphen sides expand a partial version
+///   directly, so a digit after a wildcard is ignored (`~1.*.3` and
+///   `1.*.3 - 2` both mean the `1.x` span). A plain or `>`/`<`-class
+///   comparator with a digit after a wildcard (`1.*.3`, `>1.*.3`)
+///   is rejected.
+/// - The version text may carry a leading run of `v`/`=` characters
+///   (node-semver's XRANGEPLAIN prefix is `[v=\s]*`): always after
+///   `~`/`~>`/`^` (`~vv1.2.3`, `^v=1.2.3`), and for partial versions
+///   under every operator (`vv1.2`, `>=vv1.2`, `==1.2`). A full
+///   version under a plain or `>`/`<`-class operator (or as a hyphen
+///   side) goes through the strict comparator grammar instead: at
+///   most one leading `v` (`v1.2.3`, `=v1.2.3`; `vv1.2.3` and
+///   `v=1.2.3` are rejected).
+fn parse_partial(
+  text : String,
+  digit_after_wildcard : Bool,
+  lenient_prefix : Bool,
+) -> Result[Partial, String] {
+  let mut prefix_end = 0
+  while prefix_end < text.length() &&
+        (text[prefix_end] == 'v' || text[prefix_end] == '=') {
+    prefix_end = prefix_end + 1
   }
+  let prefix = text.unsafe_substring(start=0, end=prefix_end)
+  let stripped = text.unsafe_substring(start=prefix_end, end=text.length())
   // Build metadata in a range is ignored, as in node-semver, but it
   // must still be well formed: `1.2.3+` and `1.2.3+build..x` are
   // rejected, as node-semver rejects them.
@@ -193,12 +204,18 @@ fn parse_partial(text : String) -> Result[Partial, String] {
   let mut wildcard_seen = false
   for part in parts {
     if wildcard_seen {
-      // node-semver rejects a number after a wildcard (`1.*.3`,
-      // `*.3`); only further wildcards may follow one.
-      if part == "x" || part == "X" || part == "*" {
-        comps.push(None)
-      } else {
-        return Err("version component after wildcard in range: " + part)
+      // A digit after a wildcard: ignored where the caller expands
+      // the partial directly (tilde/caret, hyphen sides), rejected
+      // for plain and `>`/`<`-class comparators. The component must
+      // still be well formed either way (`~1.*.03` is rejected).
+      match parse_component(part) {
+        Ok(_) =>
+          if digit_after_wildcard {
+            comps.push(None)
+          } else {
+            return Err("version component after wildcard in range: " + part)
+          }
+        Err(e) => return Err(e)
       }
     } else {
       match parse_component(part) {
@@ -211,14 +228,24 @@ fn parse_partial(text : String) -> Result[Partial, String] {
       }
     }
   }
+  // Strict-prefix path: a full version outside tilde/caret allows at
+  // most one leading `v` (see the grammar note above).
+  let is_full = parts.length() == 3 &&
+    comps[0] is Some(_) &&
+    comps[1] is Some(_) &&
+    comps[2] is Some(_)
+  if is_full && !lenient_prefix && prefix != "" && prefix != "v" {
+    return Err("invalid version prefix in range: " + text)
+  }
   while comps.length() < 3 {
     comps.push(None)
   }
-  // node-semver allows a pre-release suffix on a partial version only
-  // when major AND minor are both specified: `1.2.x-alpha` is valid,
-  // but `1.x-alpha`, `x-alpha`, and `1.*-alpha` are rejected.
-  if prerelease.length() > 0 && (comps[0] is None || comps[1] is None) {
-    return Err("pre-release requires major.minor in range: " + text)
+  // node-semver allows a pre-release suffix only when all three core
+  // components are written out: `1.2.x-alpha` and `~1.*.3-alpha` are
+  // valid, but `1.x-alpha`, `x-alpha`, `1.2-alpha` and `~*.3-alpha`
+  // are rejected.
+  if prerelease.length() > 0 && parts.length() < 3 {
+    return Err("pre-release requires major.minor.patch in range: " + text)
   }
   Ok(Partial::{ major: comps[0], minor: comps[1], patch: comps[2], prerelease, })
 }
@@ -240,7 +267,11 @@ fn low_bound(p : Partial) -> Version {
 /// following node-semver's rules for partial versions.
 fn desugar_token(token : String) -> Result[Array[Comparator], String] {
   let (kind, text) = split_token(token)
-  let p = match parse_partial(text) {
+  let tilde_caret = match kind {
+    KCaret | KTilde => true
+    _ => false
+  }
+  let p = match parse_partial(text, tilde_caret, tilde_caret) {
     Ok(p) => p
     Err(e) => return Err(e)
   }
@@ -347,11 +378,11 @@ fn desugar_hyphen(
   from_text : String,
   to_text : String,
 ) -> Result[Array[Comparator], String] {
-  let from = match parse_partial(from_text) {
+  let from = match parse_partial(from_text, true, false) {
     Ok(p) => p
     Err(e) => return Err(e)
   }
-  let to = match parse_partial(to_text) {
+  let to = match parse_partial(to_text, true, false) {
     Ok(p) => p
     Err(e) => return Err(e)
   }
@@ -397,13 +428,18 @@ fn parse_set(set_str : String) -> Result[Array[Comparator], String] {
   let out : Array[Comparator] = []
   // node-semver allows whitespace between an operator and its version
   // (`>= 1.2.3`, `> =1.2.3`): a token that is only an operator joins
-  // with the token that follows it.
+  // with the token that follows it. The tilde/caret spellings with a
+  // trailing `=` join too (`~= 1.2.3`, `^= 1.2.3`, `~>= 1.2.3`),
+  // but `~== 1.2.3` and `~v 1.2.3` do not.
   let mut pending = ""
   for token in tokens {
-    // node-semver rejects `~> = 1.2.3` (a lone `=` after `~>`),
-    // while `~>=1.2.3` and `~> =1.2.3` are tilde ranges.
-    if token == "=" && pending == "~>" {
-      return Err("malformed tilde range: " + trimmed)
+    // A lone `=` token joins only directly after `~` or `^`
+    // (`~ = 1.2.3` is a tilde range). After any other pending
+    // operator node-semver rejects it: `> = 1.2.3`, `< = 1.2.3`,
+    // `>= = 1.2.3`, `= = 1.2.3`, `~> = 1.2.3`, `~ = = 1.2.3`.
+    // (Without the space, `> =1.2.3` is `>=1.2.3` and accepted.)
+    if token == "=" && pending.length() > 0 && pending != "~" && pending != "^" {
+      return Err("malformed range: " + trimmed)
     }
     if token == ">=" ||
       token == "<=" ||
@@ -412,7 +448,10 @@ fn parse_set(set_str : String) -> Result[Array[Comparator], String] {
       token == "=" ||
       token == "^" ||
       token == "~" ||
-      token == "~>" {
+      token == "~>" ||
+      token == "~=" ||
+      token == "^=" ||
+      token == "~>=" {
       pending = pending + token
       continue
     }

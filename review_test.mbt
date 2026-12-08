@@ -354,3 +354,78 @@ test "review3-adjacent-parse-forms: node-legal spellings stay legal" {
   assert_eq(review_range("1.2.3 - 2").to_string(), ">=1.2.3 <3.0.0-0")
   assert_eq(review_range("1 - 2.3.4").to_string(), ">=1.0.0 <=2.3.4")
 }
+
+///|
+test "review4-prefix-junk: [v=]* prefix after ~/^, partials everywhere" {
+  // node-semver XRANGEPLAIN prefix is [v=\s]*: tilde/caret accept any
+  // run of v/= before even a full version.
+  assert_eq(review_range("~vv1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_eq(review_range("^vv1.2.3").to_string(), ">=1.2.3 <2.0.0-0")
+  assert_eq(review_range("~v=1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_eq(review_range("~>=vv1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_eq(review_range("^=v=1.2.3").to_string(), ">=1.2.3 <2.0.0-0")
+  // Partial versions accept the same prefix under every operator.
+  assert_eq(review_range("vv1.2").to_string(), ">=1.2.0 <1.3.0-0")
+  assert_eq(review_range("==1.2").to_string(), ">=1.2.0 <1.3.0-0")
+  assert_eq(review_range(">=vv1.2").to_string(), ">=1.2.0")
+  assert_eq(review_range(">v=1.2").to_string(), ">=1.3.0")
+  assert_eq(review_range("=vv*").to_string(), "*")
+  assert_eq(review_range("vv1.2 - vv2.3").to_string(), ">=1.2.0 <2.4.0-0")
+  // A full version outside ~/^ is strict: at most one leading v.
+  review_reject("vv1.2.3")
+  review_reject("v=1.2.3")
+  review_reject("==1.2.3")
+  review_reject(">=vv1.2.3")
+  review_reject(">v=1.2.3")
+  review_reject("vv1.2.3 - 2.3.4")
+  review_reject("=1.2.3 - 2.3.4")
+  review_reject("~V1.2.3")
+}
+
+///|
+test "review4-digit-after-wildcard: ignored under ~/^ and hyphen only" {
+  assert_eq(review_range("~1.*.3").to_string(), ">=1.0.0 <2.0.0-0")
+  assert_eq(review_range("^1.*.3").to_string(), ">=1.0.0 <2.0.0-0")
+  assert_eq(review_range("~>1.x.3").to_string(), ">=1.0.0 <2.0.0-0")
+  assert_eq(review_range("~*.2.3").to_string(), "*")
+  assert_eq(review_range("~1.*.3-alpha").to_string(), ">=1.0.0 <2.0.0-0")
+  assert_eq(review_range("1.*.3 - 2.3").to_string(), ">=1.0.0 <2.4.0-0")
+  assert_eq(review_range("1.2 - 2.*.3").to_string(), ">=1.2.0 <3.0.0-0")
+  // Plain and >/<-class comparators still reject it.
+  review_reject("1.*.3")
+  review_reject("=1.*.3")
+  review_reject(">1.*.3")
+  review_reject(">=1.*.3")
+  review_reject("<1.*.3")
+  review_reject("<=1.*.3")
+  review_reject("*.2.3")
+  // The ignored component must still be well formed, and a
+  // pre-release still needs all three core components written out.
+  review_reject("~1.*.03")
+  review_reject("~1.*.abc")
+  review_reject("~1.x-alpha")
+  review_reject("~*.3-alpha")
+  review_reject("1.2-alpha")
+}
+
+///|
+test "review4-lone-eq: space-separated = joins only after ~ and ^" {
+  assert_eq(review_range("~ = 1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_eq(review_range("^ = 1.2.3").to_string(), ">=1.2.3 <2.0.0-0")
+  assert_eq(review_range("~= 1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_eq(review_range("^= 1.2.3").to_string(), ">=1.2.3 <2.0.0-0")
+  assert_eq(review_range("~>= 1.2.3").to_string(), ">=1.2.3 <1.3.0-0")
+  assert_eq(review_range("> =1.2.3").to_string(), ">=1.2.3")
+  assert_eq(review_range("= =1.2").to_string(), ">=1.2.0 <1.3.0-0")
+  review_reject("> = 1.2.3")
+  review_reject("< = 1.2.3")
+  review_reject(">= = 1.2.3")
+  review_reject("<= = 1.2.3")
+  review_reject("= = 1.2.3")
+  review_reject("= =1.2.3")
+  review_reject("~> = 1.2.3")
+  review_reject("~ = = 1.2.3")
+  review_reject("~= = 1.2.3")
+  review_reject("~== 1.2.3")
+  review_reject("~v 1.2.3")
+}
