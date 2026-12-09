@@ -429,3 +429,89 @@ test "review4-lone-eq: space-separated = joins only after ~ and ^" {
   review_reject("~== 1.2.3")
   review_reject("~v 1.2.3")
 }
+
+///|
+test "round4-any-absorbs-union: * || =2.0.0-alpha excludes the pre-release" {
+  // node-semver's parser normalises an ANY branch absorbing the
+  // whole union: `* || =2.0.0-alpha` is plain `*`, so the
+  // pre-release is not admitted through the second branch.
+  let r = review_range("* || =2.0.0-alpha")
+  assert_eq(r.to_string(), "*")
+  assert_true(!r.satisfies(review_version("2.0.0-alpha")))
+  assert_true(!r.satisfies(review_version("2.0.0-alpha.1")))
+  assert_true(!r.satisfies(review_version("3.0.0-alpha")))
+  assert_true(r.satisfies(review_version("1.0.0")))
+  assert_true(r.satisfies(review_version("2.0.0")))
+  assert_true(!r.is_empty())
+  // Same absorption for every ANY spelling, either side.
+  for
+    s in [
+      ">=0.0.0 || =2.0.0-alpha", "=2.0.0-alpha || *", "x || =2.0.0-alpha", "=* || =2.0.0-alpha",
+      "^* || =2.0.0-alpha", "~* || =2.0.0-alpha", "* || >=2.0.0-alpha", "|| =2.0.0-alpha",
+      "* ||",
+    ] {
+    let u = review_range(s)
+    assert_eq(u.to_string(), "*")
+    assert_true(!u.satisfies(review_version("2.0.0-alpha")))
+  }
+  // The programmatic union normalises the same way.
+  let joined = review_range("*").union(review_range("=2.0.0-alpha"))
+  assert_eq(joined.to_string(), "*")
+  assert_true(!joined.satisfies(review_version("2.0.0-alpha")))
+}
+
+///|
+test "round4-union-prerelease-per-branch: non-ANY branches keep admission" {
+  // Without an ANY branch, each branch admits pre-releases
+  // independently, exactly as node-semver.
+  let r = review_range("^1.0.0 || =2.0.0-alpha")
+  assert_true(r.satisfies(review_version("2.0.0-alpha")))
+  assert_true(!r.satisfies(review_version("2.0.0-alpha.1")))
+  assert_true(!r.satisfies(review_version("2.0.0-beta")))
+  assert_true(r.satisfies(review_version("1.5.0")))
+  assert_true(!r.satisfies(review_version("2.0.0")))
+  let g = review_range(">=1.0.0 || =2.0.0-alpha")
+  assert_true(g.satisfies(review_version("2.0.0-alpha")))
+  assert_true(!g.satisfies(review_version("2.0.0-alpha.1")))
+  assert_true(g.satisfies(review_version("2.0.0")))
+  // A null branch is dropped, not absorbing.
+  let n = review_range(">* || =2.0.0-alpha")
+  assert_eq(n.to_string(), "=2.0.0-alpha")
+  assert_true(n.satisfies(review_version("2.0.0-alpha")))
+  assert_true(!n.satisfies(review_version("1.0.0")))
+  // >=0.0.0-0 is not ANY: it admits its own core's pre-releases.
+  let z = review_range(">=0.0.0-0 || =2.0.0-alpha")
+  assert_true(z.satisfies(review_version("2.0.0-alpha")))
+  assert_true(z.satisfies(review_version("0.0.0-0")))
+}
+
+///|
+test "round4-wildcard-after-wildcard: 1.x.x and friends are legal" {
+  assert_eq(review_range("1.x.x").to_string(), ">=1.0.0 <2.0.0-0")
+  assert_eq(review_range("1.*.*").to_string(), ">=1.0.0 <2.0.0-0")
+  assert_eq(review_range("1.X.X").to_string(), ">=1.0.0 <2.0.0-0")
+  assert_eq(review_range("x.x.x").to_string(), "*")
+  assert_eq(review_range("*.x").to_string(), "*")
+  assert_eq(review_range("*.x.x").to_string(), "*")
+  assert_eq(review_range(">1.x.x").to_string(), ">=2.0.0")
+  assert_eq(review_range(">=1.x.x").to_string(), ">=1.0.0")
+  assert_eq(review_range("<1.x.x").to_string(), "<1.0.0-0")
+  assert_eq(review_range("<=1.x.x").to_string(), "<2.0.0-0")
+  assert_eq(review_range("=1.x.x").to_string(), ">=1.0.0 <2.0.0-0")
+  assert_eq(review_range("^1.x.x").to_string(), ">=1.0.0 <2.0.0-0")
+  assert_eq(review_range("~1.x.x").to_string(), ">=1.0.0 <2.0.0-0")
+  assert_eq(review_range(">x.x.x").to_string(), "<0.0.0-0")
+  assert_eq(review_range("1.x.x-alpha").to_string(), ">=1.0.0 <2.0.0-0")
+  assert_eq(review_range("1.x.x - 2.x.x").to_string(), ">=1.0.0 <3.0.0-0")
+  assert_true(review_range("1.x.x").satisfies(review_version("1.5.0")))
+  assert_true(!review_range("1.x.x").satisfies(review_version("2.0.0")))
+  assert_true(!review_range("1.x.x").satisfies(review_version("1.5.0-alpha")))
+  // A digit after a wildcard, a fourth component, and a leading
+  // zero are still rejected, exactly as node-semver rejects them.
+  review_reject("1.x.3")
+  review_reject("x.2.3")
+  review_reject("1.2.x.x")
+  review_reject("1.x.x.x")
+  review_reject("01.x.x")
+  review_reject("1.x.03")
+}

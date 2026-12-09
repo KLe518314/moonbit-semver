@@ -145,7 +145,7 @@ MoonBit 核心库。
 | 判空 `is_empty` | 无该公开函数 | 有：区间 + 预发布准入精确判定 |
 | 依赖求解 | 有 `resolve`，另有升级规划 `plan_upgrade`、冲突报告、依赖图（文本 / DOT）、lock 解析 | 无求解器——本库是范围层；求解由姊妹项目 `suncoke/depsolve` 提供，它以本库为范围引擎 |
 | CLI | `cmd/cli`：`resolve` / `plan`（读 registry / lock 文件） | `cmd/main`：`bump` / `satisfies` / `range`（`intersect` / `union` / `empty` / `contains`）演示子命令 |
-| 验证方式 | CI（测试 / 格式化 / CLI 回归） | 与 node-semver（`semver@7.8.6`）差分测试：1277 个范围 × 4680 个版本，全部一致 |
+| 验证方式 | CI（测试 / 格式化 / CLI 回归） | 与 node-semver（`semver@7.8.6`）差分测试：1503 个范围 × 4680 个版本，全部一致 |
 
 12 月复审要求“结合相同输入、输出和下游用途说明与现有库的关系”。
 下表用**同一输入**对比两库的输出（moondepsolve 一栏按其 README
@@ -170,8 +170,8 @@ node-semver 预发布准入），姊妹项目 `suncoke/depsolve` 直接复用本
 
 12 月初审要求“用具体输入输出界定实际可用的范围语义”。下表每一行都
 以 node-semver（`semver@7.8.6`）为标准答案，用差分 harness
-（`~/workspace/hackathons/diff-harness/`，第三轮 1277 个范围 × 4680 个版本、
-382 组交集、55 组包含、115 个非法范围；前两轮用例是其子集）逐行核过；
+（`~/workspace/hackathons/diff-harness/`，第四轮 1503 个范围 × 4680 个版本、
+387 组交集、62 组包含、126 个非法范围；前三轮用例是其子集）逐行核过；
 “本库结果”为修复后的实测：
 
 | # | 输入 | 按 node-semver 语义应有的结果 | 本库结果（修复后） | 说明 |
@@ -206,6 +206,9 @@ node-semver 预发布准入），姊妹项目 `suncoke/depsolve` 直接复用本
 | 28 | `~vv1.2.3` / `^v=1.2.3` / `vv1.2` / `>=vv1.2` | `>=1.2.3 <1.3.0-0` / `>=1.2.3 <2.0.0-0` / `>=1.2.0 <1.3.0-0` / `>=1.2.0` | 同左 | **最终拼写扫**：`[v=]*` 前缀在 `~`/`^` 后与部分版本下合法；完整版本在普通/`>`/`<` 类运算符下严格（`vv1.2.3`、`v=1.2.3` 非法） |
 | 29 | `~1.*.3` / `^1.*.3` / `1.*.3 - 2.3` | `>=1.0.0 <2.0.0-0` / 同左 / `>=1.0.0 <2.4.0-0` | 同左 | 通配符后数字在 `~`/`^`/连字符下被忽略；普通比较器 `1.*.3`、`>1.*.3` 仍非法（第 7 行） |
 | 30 | `> = 1.2.3` / `~ = 1.2.3` / `~= 1.2.3` | 非法 / `>=1.2.3 <1.3.0-0` / 同左 | 同左 | 孤立的 `=` 只在 `~`、`^` 后加入；`> =1.2.3`（无空格）是 `>=1.2.3`，合法 |
+| 31 | `2.0.0-alpha` 满足 `* \|\| =2.0.0-alpha`？ | 否（node 解析为 `*`） | 否 | **第四轮修复**：ANY 分支吸收整个并集，旧代码保留两分支、预发布从第二分支漏入；`>=0.0.0 \|\| =2.0.0-alpha`、`x \|\| =2.0.0-alpha` 同理 |
+| 32 | `2.0.0-alpha` 满足 `^1.0.0 \|\| =2.0.0-alpha`？满足 `>=1.0.0 \|\| =2.0.0-alpha`？ | 是；是 | 是；是 | 无 ANY 分支时各分支独立准入预发布；`2.0.0-alpha.1` 两者都不满足 |
+| 33 | 约束 `1.x.x` / `x.x.x` / `*.x` | 合法（`>=1.0.0 <2.0.0-0` / `*` / `*`） | 合法 | **第四轮修复**：通配符后通配符合法，旧代码拒绝；`1.x.3`、`x.2.3`、`1.2.x.x` 仍非法 |
 
 第三轮修复（2026-12-08）：复审指出 `>*` 被当成任意正式版、空子范围的
 包含判断与申报承诺不符，且组合约束 `^1.2.3 >=2.0.0-alpha` 会误收
@@ -238,18 +241,35 @@ node-semver 7.8.6 比对解析接受与否、满足性与判空，全部一致
 第三轮差分（1277 个范围 × 4680 个版本）与求解器差分（334 案例）
 复跑仍全部一致。
 
+第四轮修复（2026-12-09）：复审指出三点。其一，`range_ops.mbt` 的
+`contains` 实现是逐段改写 node-semver 7.8.6 `ranges/subset.js`，
+上游 ISC 版权/许可通知未随源码分发，Apache 许可不能替代——属实，
+现已如实补齐：`range_ops.mbt` 文件头附 ISC 全文并标明派生范围，
+仓库新增 `NOTICE`（含 `range.mbt` 范围文法/展开规则与 `bump.mbt`
+递增语义的派生披露），原创代码仍为 Apache-2.0，派生部分为 ISC
+（`moon.mod` 许可证记为 `Apache-2.0 AND ISC`）。其二，
+`* || =2.0.0-alpha` 会接纳应排除的预发布：node 解析时 ANY 分支
+吸收整个并集（该范围即 `*`），旧代码保留两分支。现解析与
+`Range::union` 都按 node 解析器归一化（ANY 吸收并集、null 集在
+并集中被丢弃、`>=0.0.0` 即 ANY）。其三，合法的 `1.x.x` 被拒绝：
+通配符后通配符现合法（`1.x.x`、`x.x.x`、`*.x`），通配符后数字
+仍按原规则（普通比较器拒绝、`~`/`^`/连字符忽略）。第四轮差分
+1503 个范围 × 4680 个版本、387 组交集、62 组包含、126 个非法
+范围、6300 种比较器拼写，全部一致；新增 3 个回归测试
+（`round4-`）。
+
 ## 测试
 
     moon test
 
-80 个测试全部通过，覆盖：解析合法/非法输入与边界情况、semver.org 第 11 条官方排序链、
+83 个测试全部通过，覆盖：解析合法/非法输入与边界情况、semver.org 第 11 条官方排序链、
 构建元数据忽略、`^`/`~`/通配/连字符/并集范围、预发布准入规则、
 `max_satisfying` / `min_satisfying`、范围规范化渲染的往返一致性、
 版本递增（含超长数字不溢出）、范围交集/并集/判空/包含（含仅预发布区间
 `>1.2.3 <1.2.4` 为空的边界情况）、校验构造与排序，以及内部辅助函数的白盒测试。
 
-有效 MoonBit 源码 1849 行（评审口径：非测试 `.mbt` 文件，去空行与 `//`
-注释行；`moon test` 通过 80 个测试）。
+有效 MoonBit 源码 1852 行（评审口径：非测试 `.mbt` 文件，去空行与 `//`
+注释行；`moon test` 通过 83 个测试）。
 
 ## English summary
 
@@ -259,8 +279,11 @@ ranges (caret, tilde, hyphen, wildcards, unions) with the pre-release
 admission rule, `max_satisfying` / `min_satisfying` resolution, range
 algebra (`intersect`, `union`, `is_empty`, `contains`), npm-style version
 bumping, and canonical range rendering. Zero dependencies. Run `moon test`
-(80 tests) and `moon run cmd/main` for a demo.
+(83 tests) and `moon run cmd/main` for a demo.
 
 ## License
 
-Apache-2.0
+Apache-2.0 for the original code; the portions derived from
+node-semver 7.8.6 (`range_ops.mbt` containment, `range.mbt` range
+grammar/desugaring, `bump.mbt` bump semantics) are under the ISC
+licence. See `LICENSE` and `NOTICE`.

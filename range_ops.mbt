@@ -1,6 +1,36 @@
 // Range algebra: intersection, union, emptiness, containment, and
 // minimum satisfying version.
 //
+// Attribution: the containment implementation in this file
+// (`contains`, `simple_subset`, and the set/range normalisation
+// helpers it uses) is a segment-by-segment MoonBit rewrite of
+// node-semver 7.8.6 `ranges/subset.js`, together with the parser
+// normalisation rules of `classes/range.js` (null sets dropped from
+// a union, an ANY set absorbing the union, `>=0.0.0` treated as
+// ANY); it follows the upstream structure and quirks deliberately,
+// so that `contains` answers exactly as node-semver `subset()`
+// does. That derived portion is distributed under the ISC licence
+// below; the remaining original code in this project is
+// Apache-2.0 (see LICENSE). See also NOTICE.
+//
+// The ISC License
+//
+// Copyright (c) Isaac Z. Schlueter and Contributors
+//
+// Permission to use, copy, modify, and/or distribute this software
+// for any purpose with or without fee is hereby granted, provided
+// that the above copyright notice and this permission notice
+// appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL
+// WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED
+// WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+// AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR
+// CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+// LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+// NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+// CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+//
 // A range is a union of comparator sets; each set is an AND of
 // primitive comparators. Intersection is computed by merging the
 // effective interval of each pair of sets, and union is just the
@@ -280,8 +310,12 @@ pub fn Range::intersect(self : Range, other : Range) -> Range {
 }
 
 ///|
-/// The union of two ranges: a version satisfies it when it satisfies
-/// either range. The set lists are simply concatenated.
+/// The union of two ranges: the set lists are concatenated and
+/// then normalised exactly as node-semver's parser normalises a
+/// `||` union -- null sets are dropped when another set remains,
+/// and an ANY set absorbs the whole union. So
+/// `parse("*").union(parse("=2.0.0-alpha"))` is `*` and does not
+/// admit `2.0.0-alpha`, matching `parse("* || =2.0.0-alpha")`.
 pub fn Range::union(self : Range, other : Range) -> Range {
   let sets : Array[Array[Comparator]] = []
   for s in self.sets {
@@ -290,7 +324,7 @@ pub fn Range::union(self : Range, other : Range) -> Range {
   for s in other.sets {
     sets.push(s)
   }
-  Range::{ sets, }
+  Range::{ sets: normalize_sets(sets), }
 }
 
 ///|
@@ -491,12 +525,12 @@ fn is_null_comparator(c : Comparator) -> Bool {
 }
 
 ///|
-/// Normalise one set the way node-semver's range parser does before
-/// `subset()` sees it: a set containing `<0.0.0-0` collapses to just
-/// that comparator, `>=0.0.0` is dropped (it is the ANY comparator),
-/// and duplicate comparators are removed. An empty result is ANY
-/// (matches every release version).
-fn normalize_subset_set(set : Array[Comparator]) -> Array[Comparator] {
+/// Normalise one set the way node-semver's range parser does: a set
+/// containing `<0.0.0-0` collapses to just that comparator,
+/// `>=0.0.0` is dropped (it is the ANY comparator), and duplicate
+/// comparators are removed. An empty result is ANY (matches every
+/// release version, but no pre-release).
+fn normalize_set(set : Array[Comparator]) -> Array[Comparator] {
   for c in set {
     if is_null_comparator(c) {
       return [c]
@@ -526,13 +560,20 @@ fn normalize_subset_set(set : Array[Comparator]) -> Array[Comparator] {
 }
 
 ///|
-/// Normalise a range's sets for containment: null sets are dropped
-/// from a union that has any other set, and an ANY set absorbs the
-/// whole union -- both as node-semver's parser does.
-fn normalize_subset_range(r : Range) -> Array[Array[Comparator]] {
+/// Normalise a list of comparator sets the way node-semver's range
+/// parser does: each set is normalised, null sets are dropped from
+/// a union that has any other set, and an ANY set absorbs the whole
+/// union. The last rule is observable, not cosmetic: node parses
+/// `* || =2.0.0-alpha` as plain `*`, so `2.0.0-alpha` does NOT
+/// satisfy it -- keeping both branches would let the pre-release in
+/// through the second branch. Applied at parse time, in `union`,
+/// and before containment checks.
+fn normalize_sets(
+  raw_sets : Array[Array[Comparator]],
+) -> Array[Array[Comparator]] {
   let sets : Array[Array[Comparator]] = []
-  for set in r.sets {
-    sets.push(normalize_subset_set(set))
+  for set in raw_sets {
+    sets.push(normalize_set(set))
   }
   if sets.length() <= 1 {
     return sets
@@ -778,8 +819,8 @@ fn simple_subset(
 /// null -- e.g. `>1.2.3-alpha <1.2.3-alpha.0`, or `>*` -- is not
 /// contained in `*` (see `SubsetResult`).
 pub fn Range::contains(self : Range, other : Range) -> Bool {
-  let dom_sets = normalize_subset_range(self)
-  let sub_sets = normalize_subset_range(other)
+  let dom_sets = normalize_sets(self.sets)
+  let sub_sets = normalize_sets(other.sets)
   let mut saw_non_null = false
   for sub in sub_sets {
     let mut covered = false

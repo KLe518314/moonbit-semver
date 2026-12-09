@@ -128,3 +128,24 @@
 - [x] README / 申报书 / SUBMISSION 数字一致：1849 行、80 测试、
   31 提交，语义表扩到 30 行，最新修复提交 `05fd184`。
 - [x] 未碰飞书报名表。
+
+# 第四轮修复查验 — 2026-12-09（第三次复审驳回后）
+
+- [x] **ISC 归属补齐**：`range_ops.mbt` 文件头附 node-semver ISC
+  全文（Copyright (c) Isaac Z. Schlueter and Contributors）并标明
+  `contains` 逐段改写 `ranges/subset.js`；新增 `NOTICE` 汇总披露
+  `range.mbt`（文法/展开/归一化）与 `bump.mbt`（inc 语义）派生
+  范围；README/申报书许可证节同步更正（删除“非移植/代码全部
+  自己写”旧表述）；`moon.mod` 为 `Apache-2.0 AND ISC`。
+- [x] **评审反例复现并修复**：`* || =2.0.0-alpha` 旧判
+  `2.0.0-alpha` 满足、node 判否（ANY 吸收并集）；`1.x.x` 旧
+  解析报错、node 合法。现解析/`union` 按 node 归一化，通配符后
+  通配符合法。
+- [x] **差分 harness 扩容复跑**：1503 个范围 × 4680 个版本、
+  387 组交集、62 组包含、126 个非法范围、6300 种拼写，
+  `ALL MATCH`；harness 生成目录已删，不入仓。
+- [x] `moon test` 83/83（80 + 3 个 round4 回归测试）；
+  `moon check --deny-warn` 干净；有效源码 1852 行（同一口径）。
+- [x] README / 申报书 / SUBMISSION 数字一致：1852 行、83 测试、
+  33 提交，语义表扩到 33 行。
+- [x] 未碰飞书报名表。

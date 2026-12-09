@@ -3,6 +3,38 @@
 All notable changes to `suncoke/semver` are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased — 2026-12-09（12 月第三次复审驳回后的第四轮修复）
+
+12 月第三次复审驳回理由：`range_ops.mbt` 的 `contains` 实现逐段
+改写 node-semver 7.8.6 `ranges/subset.js`，上游 ISC 版权/许可
+通知未随源码分发，Apache 许可不能替代；depsolve 侧
+`* || =2.0.0-alpha` 会锁定应排除的预发布版、合法 `1.x.x` 被
+拒绝。本次修复以 node-semver（`semver@7.8.6`）为标准答案，
+第四轮差分 harness 逐行核过（1503 个范围 × 4680 个版本、
+387 组交集、62 组包含、126 个非法范围、6300 种比较器拼写，
+全部一致）。有效源码 1852 行，83 个测试全部通过。
+
+### Fixed
+
+- 许可归属补齐（如实披露，不改写掩盖）：`range_ops.mbt` 文件头
+  附 node-semver ISC 全文并标明 `contains` 派生自
+  `ranges/subset.js`；仓库新增 `NOTICE`，披露 `range.mbt`
+  范围文法/展开/归一化（`classes/range.js` 等）与 `bump.mbt`
+  递增语义（`functions/inc.js`）的派生范围。原创代码
+  Apache-2.0，派生部分 ISC，`moon.mod` 记为
+  `Apache-2.0 AND ISC`。
+- 解析与 `Range::union` 按 node 解析器归一化：ANY 分支吸收整个
+  并集（`* || =2.0.0-alpha` 即 `*`，不接纳 `2.0.0-alpha`；
+  `>=0.0.0` 即 ANY），null 集在并集中被丢弃。旧代码保留两
+  分支，预发布从第二分支漏入。
+- 通配符后通配符合法：`1.x.x`、`x.x.x`、`*.x` 现接受并与
+  node 同展开；`1.x.3`、`x.2.3`、`1.2.x.x` 仍拒绝。
+
+### Added
+
+- 3 个回归测试（`review_test.mbt`，以 `round4-` 开头）。
+- README 与申报书新增 3 行第四轮输入输出语义表（第 31–33 行）。
+
 ## Unreleased — 2026-12-08（12 月第二次复审驳回后的第三轮范围语义修复）
 
 ### Fixed（第三轮跟进，重交前自查）

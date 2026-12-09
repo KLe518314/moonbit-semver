@@ -1,0 +1,49 @@
+suncoke/semver
+Copyright (c) 2026 KLe518314 and contributors
+
+Original code in this project is licensed under the Apache License,
+Version 2.0 (see LICENSE).
+
+Derived portions
+----------------
+The following parts are derived from node-semver 7.8.6
+(https://github.com/npm/node-semver) and are distributed under the
+ISC licence reproduced below; the Apache licence does not replace
+it for those portions:
+
+- range_ops.mbt: the containment implementation (`contains`,
+  `simple_subset`, and the set/range normalisation helpers) is a
+  segment-by-segment MoonBit rewrite of node-semver
+  `ranges/subset.js`, together with the parser normalisation rules
+  of `classes/range.js` (null sets dropped from a union, an ANY set
+  absorbing the union, `>=0.0.0` treated as ANY). It follows the
+  upstream structure and quirks deliberately so that `contains`
+  answers exactly as node-semver `subset()` does. The ISC notice
+  is also reproduced in the file header.
+- range.mbt: the range grammar, comparator desugaring rules and
+  parser normalisation follow node-semver `classes/range.js`,
+  `classes/comparator.js` and `internal/re.js` closely (partial
+  versions, wildcards, caret/tilde and hyphen expansions, the
+  `[v=]*` prefix rules, null-set/ANY normalisation, and the
+  pre-release admission rule), reimplemented so answers match
+  node-semver exactly.
+- bump.mbt: version-bump semantics follow node-semver
+  `functions/inc.js` conventions.
+
+node-semver licence
+-------------------
+The ISC License
+
+Copyright (c) Isaac Z. Schlueter and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
+IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.

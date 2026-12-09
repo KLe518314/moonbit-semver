@@ -1,5 +1,17 @@
 // npm-style version ranges for MoonBit.
 //
+// Attribution: the range grammar, comparator desugaring rules and
+// parser normalisation in this file follow node-semver 7.8.6
+// (`classes/range.js`, `classes/comparator.js`, `internal/re.js`)
+// closely -- partial versions, wildcards, caret/tilde and hyphen
+// expansions, the `[v=]*` prefix rules, null-set/ANY normalisation
+// and the pre-release admission rule are node-semver's semantics,
+// reimplemented here so answers match node-semver exactly. That
+// derived portion is distributed under the ISC licence in NOTICE
+// (Copyright (c) Isaac Z. Schlueter and Contributors); the
+// remaining original code in this project is Apache-2.0 (see
+// LICENSE).
+//
 // A range is a `||`-separated union of comparator sets; a version
 // satisfies the range when it satisfies every comparator of at least
 // one set. Partial versions, wildcards, caret/tilde ranges and hyphen
@@ -145,7 +157,9 @@ fn parse_component(s : String) -> Result[Int32?, String] {
 ///   directly, so a digit after a wildcard is ignored (`~1.*.3` and
 ///   `1.*.3 - 2` both mean the `1.x` span). A plain or `>`/`<`-class
 ///   comparator with a digit after a wildcard (`1.*.3`, `>1.*.3`)
-///   is rejected.
+///   is rejected. A wildcard after a wildcard is fine everywhere:
+///   `1.x.x`, `x.x.x` and `*.x` are legal (node-semver accepts
+///   them; a fourth component, `1.2.x.x`, is not).
 /// - The version text may carry a leading run of `v`/`=` characters
 ///   (node-semver's XRANGEPLAIN prefix is `[v=\s]*`): always after
 ///   `~`/`~>`/`^` (`~vv1.2.3`, `^v=1.2.3`), and for partial versions
@@ -204,12 +218,15 @@ fn parse_partial(
   let mut wildcard_seen = false
   for part in parts {
     if wildcard_seen {
-      // A digit after a wildcard: ignored where the caller expands
-      // the partial directly (tilde/caret, hyphen sides), rejected
-      // for plain and `>`/`<`-class comparators. The component must
-      // still be well formed either way (`~1.*.03` is rejected).
+      // A wildcard after a wildcard (`1.x.x`, `x.x.x`) is legal
+      // under every operator. A digit after a wildcard is ignored
+      // where the caller expands the partial directly (tilde/caret,
+      // hyphen sides) and rejected for plain and `>`/`<`-class
+      // comparators. The component must still be well formed
+      // either way (`~1.*.03` is rejected).
       match parse_component(part) {
-        Ok(_) =>
+        Ok(None) => comps.push(None)
+        Ok(Some(_)) =>
           if digit_after_wildcard {
             comps.push(None)
           } else {
@@ -478,7 +495,13 @@ fn parse_set(set_str : String) -> Result[Array[Comparator], String] {
 /// comparators, partial versions (`1.2`, `1`), wildcards (`1.2.x`, `*`),
 /// caret (`^`) and tilde (`~`, also spelled `~>`) ranges, hyphen ranges (`A - B`), AND sets
 /// separated by spaces, and `||` unions. Build metadata in a range is
-/// ignored, as in node-semver. Errors quote the offending range.
+/// ignored, as in node-semver. The parsed sets are normalised as
+/// node-semver's parser normalises them: a set containing the null
+/// comparator `<0.0.0-0` collapses to it, `>=0.0.0` is ANY, null
+/// sets are dropped from a union that has another set, and an ANY
+/// set absorbs the whole union -- so `* || =2.0.0-alpha` parses as
+/// `*` and does not admit `2.0.0-alpha`. Errors quote the
+/// offending range.
 pub fn Range::parse(input : String) -> Result[Range, String] {
   let sets : Array[Array[Comparator]] = []
   for set_str in split_str(input, "||") {
@@ -490,7 +513,7 @@ pub fn Range::parse(input : String) -> Result[Range, String] {
   if sets.length() == 0 {
     sets.push([])
   }
-  Ok(Range::{ sets, })
+  Ok(Range::{ sets: normalize_sets(sets), })
 }
 
 ///|

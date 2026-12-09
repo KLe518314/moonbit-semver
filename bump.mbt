@@ -1,5 +1,10 @@
 // Version bumping and validated construction.
 //
+// Attribution: bump semantics follow node-semver 7.8.6
+// `functions/inc.js` conventions; see NOTICE for the ISC licence
+// covering node-semver-derived portions of this project. The
+// remaining original code is Apache-2.0 (see LICENSE).
+//
 // Bumps follow npm `semver.inc` conventions: a major/minor/patch bump
 // resets the lower components and drops any pre-release and build
 // metadata; a pre-release bump on a release version first moves to the

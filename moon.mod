@@ -17,7 +17,7 @@ readme = "README.mbt.md"
 
 repository = ""
 
-license = "Apache-2.0"
+license = "Apache-2.0 AND ISC"
 
 keywords = [ "semver", "version", "version-range", "package-manager" ]
 
