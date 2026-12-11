@@ -17,7 +17,7 @@ fn must_bump_prerelease(v : @semver.Version, tag : String) -> @semver.Version {
 }
 
 ///|
-test "bump_major/minor/patch reset lower components and drop suffixes" {
+test "bump_major/minor/patch drop suffixes per node-semver inc" {
   assert_eq(parse_or_abort("1.2.3").bump_major().to_string(), "2.0.0")
   assert_eq(parse_or_abort("1.2.3").bump_minor().to_string(), "1.3.0")
   assert_eq(parse_or_abort("1.2.3").bump_patch().to_string(), "1.2.4")
@@ -29,27 +29,50 @@ test "bump_major/minor/patch reset lower components and drop suffixes" {
     parse_or_abort("1.2.3-rc.1+build.5").bump_minor().to_string(),
     "1.3.0",
   )
+  // patch on a pre-release just drops the suffix (reviewer case)
   assert_eq(
     parse_or_abort("1.2.3-rc.1+build.5").bump_patch().to_string(),
-    "1.2.4",
+    "1.2.3",
   )
   assert_eq(parse_or_abort("0.0.0").bump_major().to_string(), "1.0.0")
 }
 
 ///|
-test "bump_prerelease increments the last numeric identifier" {
+test "round5- bump drops the suffix only at zero boundaries" {
+  // minor on x.y.0-<pre> and major on x.0.0-<pre> keep the core;
+  // every other pre-release still bumps the component.
+  assert_eq(parse_or_abort("1.2.0-rc.1").bump_minor().to_string(), "1.2.0")
+  assert_eq(parse_or_abort("1.0.0-rc.1").bump_major().to_string(), "1.0.0")
+  assert_eq(parse_or_abort("1.0.0-rc.1").bump_minor().to_string(), "1.0.0")
+  assert_eq(parse_or_abort("1.0.0-rc.1").bump_patch().to_string(), "1.0.0")
+  assert_eq(parse_or_abort("0.1.0-alpha").bump_minor().to_string(), "0.1.0")
+  assert_eq(parse_or_abort("0.0.0-alpha").bump_major().to_string(), "0.0.0")
+  assert_eq(parse_or_abort("0.0.0-alpha").bump_patch().to_string(), "0.0.0")
+  assert_eq(parse_or_abort("0.1.0-alpha").bump_major().to_string(), "1.0.0")
+  assert_eq(parse_or_abort("1.2.0-rc.1").bump_major().to_string(), "2.0.0")
+}
+
+///|
+test "bump_prerelease increments the right-most numeric identifier" {
   assert_eq(
     parse_or_abort("1.2.3-rc.1").bump_prerelease().to_string(),
     "1.2.3-rc.2",
   )
+  // no numeric identifier: append 0 (reviewer case)
   assert_eq(
     parse_or_abort("1.2.3-alpha").bump_prerelease().to_string(),
-    "1.2.3-alpha.1",
+    "1.2.3-alpha.0",
   )
   assert_eq(
     parse_or_abort("1.2.3-alpha.beta").bump_prerelease().to_string(),
-    "1.2.3-alpha.beta.1",
+    "1.2.3-alpha.beta.0",
   )
+  // numeric identifier not in last position still grows
+  assert_eq(
+    parse_or_abort("1.2.3-alpha.1.beta").bump_prerelease().to_string(),
+    "1.2.3-alpha.2.beta",
+  )
+  assert_eq(parse_or_abort("1.2.3-0").bump_prerelease().to_string(), "1.2.3-1")
   assert_eq(
     parse_or_abort("1.2.3-rc.1+build.9").bump_prerelease().to_string(),
     "1.2.3-rc.2",
@@ -104,8 +127,33 @@ test "next_prerelease grows the same tag and retags otherwise" {
 }
 
 ///|
+test "round5- next_prerelease keeps a matching generic increment" {
+  // tag is a prefix and the next identifier is numeric: keep the
+  // generic increment even when later identifiers are not numeric.
+  assert_eq(
+    must_bump_prerelease(parse_or_abort("1.2.3-alpha.1.beta"), "alpha").to_string(),
+    "1.2.3-alpha.2.beta",
+  )
+  assert_eq(
+    must_bump_prerelease(parse_or_abort("1.2.3-rc.1"), "rc").to_string(),
+    "1.2.3-rc.2",
+  )
+  // multi-part tags: the whole dotted tag must be a prefix.
+  assert_eq(
+    must_bump_prerelease(parse_or_abort("1.2.3"), "alpha.beta").to_string(),
+    "1.2.4-alpha.beta.0",
+  )
+  assert_eq(
+    must_bump_prerelease(parse_or_abort("1.2.3-alpha.beta"), "alpha.beta").to_string(),
+    "1.2.3-alpha.beta.0",
+  )
+}
+
+///|
 test "next_prerelease rejects invalid tags" {
-  for tag in ["", "01", "a_b", "a b", "1.2"] {
+  // node-semver rejects a tag whose dotted parts are empty or
+  // numeric-with-leading-zero; it accepts multi-part tags like "1.2".
+  for tag in ["", "01", "a_b", "a b", "a..b", ".a", "a."] {
     match parse_or_abort("1.2.3").next_prerelease(tag) {
       Ok(v) => abort("tag '\{tag}' should fail but gave \{v.to_string()}")
       Err(_) => ()
@@ -114,6 +162,10 @@ test "next_prerelease rejects invalid tags" {
   assert_eq(
     must_bump_prerelease(parse_or_abort("1.2.3"), "0").to_string(),
     "1.2.4-0.0",
+  )
+  assert_eq(
+    must_bump_prerelease(parse_or_abort("1.2.3"), "1.2").to_string(),
+    "1.2.4-1.2.0",
   )
 }
 

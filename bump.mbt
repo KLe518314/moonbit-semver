@@ -5,13 +5,17 @@
 // covering node-semver-derived portions of this project. The
 // remaining original code is Apache-2.0 (see LICENSE).
 //
-// Bumps follow npm `semver.inc` conventions: a major/minor/patch bump
-// resets the lower components and drops any pre-release and build
-// metadata; a pre-release bump on a release version first moves to the
-// next patch and tags it `-0` (or `-<tag>.0` when a tag is given).
-// Numeric pre-release identifiers are incremented as digit strings, so
-// arbitrarily long numbers (e.g. `rc.99999999999999999999`) never
-// overflow.
+// Bumps follow node-semver 7.8.6 `inc()` exactly, including its
+// pre-release shortcuts: patch on a pre-release version just drops
+// the suffix (`1.2.3-rc.1` becomes `1.2.3`), minor on `x.y.0-<pre>`
+// just drops it, and major on `x.0.0-<pre>` just drops it; otherwise
+// the bumped component grows and lower components reset. A
+// pre-release bump increments the right-most numeric identifier
+// wherever it sits (`alpha.1.beta` becomes `alpha.2.beta`) and
+// appends `0` when there is none (`alpha` becomes `alpha.0`); on a
+// release version it first moves to the next patch. Numeric
+// identifiers are incremented as digit strings, so arbitrarily long
+// numbers (e.g. `rc.99999999999999999999`) never overflow.
 
 ///|
 /// Check one identifier list without joining it first. Returns an error
@@ -72,10 +76,10 @@ fn increment_numeric_string(s : String) -> String {
 }
 
 ///|
-/// Copy `ids` and increment its last numeric identifier (`rc.1` becomes
-/// `rc.2`); when the last identifier is not numeric, append `"1"`
-/// (`alpha` becomes `alpha.1`). An empty list becomes `["1"]`.
-fn increment_last_numeric(ids : Array[String]) -> Array[String] {
+/// Copy `ids` and increment its last identifier when it is numeric
+/// (`rc.1` becomes `rc.2`); otherwise append `"1"` (`alpha` becomes
+/// `alpha.1`). An empty list becomes `["1"]`. Used by `bump_build`.
+fn increment_last_identifier(ids : Array[String]) -> Array[String] {
   let out : Array[String] = []
   for id in ids {
     out.push(id)
@@ -90,6 +94,33 @@ fn increment_last_numeric(ids : Array[String]) -> Array[String] {
   } else {
     out.push("1")
   }
+  out
+}
+
+///|
+/// Copy `ids` and increment the right-most numeric identifier,
+/// wherever it sits (`alpha.1.beta` becomes `alpha.2.beta`, `rc.1`
+/// becomes `rc.2`); when no identifier is numeric, append `"0"`
+/// (`alpha` becomes `alpha.0`). An empty list becomes `["0"]`. This
+/// mirrors node-semver's `pre` increment.
+fn increment_rightmost_numeric(ids : Array[String]) -> Array[String] {
+  let out : Array[String] = []
+  for id in ids {
+    out.push(id)
+  }
+  if out.length() == 0 {
+    out.push("0")
+    return out
+  }
+  let mut i = out.length() - 1
+  while i >= 0 {
+    if is_all_digits(out[i]) {
+      out[i] = increment_numeric_string(out[i])
+      return out
+    }
+    i = i - 1
+  }
+  out.push("0")
   out
 }
 
@@ -165,37 +196,60 @@ pub fn Version::clear_build(self : Version) -> Version {
 }
 
 ///|
-/// The next major release: the major component grows by one, minor and
-/// patch reset to zero, and any pre-release and build metadata is
-/// dropped. `1.2.3` becomes `2.0.0`; `1.2.3-rc.1` becomes `2.0.0`.
+/// The next major release, following node-semver `inc(v, "major")`.
+/// When the version is already a pre-release of the next major
+/// (`1.0.0-rc.1`), the suffix is simply dropped and the core is kept;
+/// otherwise major grows by one and minor/patch reset to zero. Any
+/// pre-release and build metadata is dropped. `1.2.3` becomes
+/// `2.0.0`; `1.2.3-rc.1` becomes `2.0.0`; `1.0.0-rc.1` becomes `1.0.0`.
 pub fn Version::bump_major(self : Version) -> Version {
-  Version::new(self.major + 1, 0, 0)
+  if self.minor == 0 && self.patch == 0 && self.prerelease.length() > 0 {
+    Version::new(self.major, 0, 0)
+  } else {
+    Version::new(self.major + 1, 0, 0)
+  }
 }
 
 ///|
-/// The next minor release: the minor component grows by one, patch
-/// resets to zero, and any pre-release and build metadata is dropped.
-/// `1.2.3` becomes `1.3.0`; `1.2.3-rc.1` becomes `1.3.0`.
+/// The next minor release, following node-semver `inc(v, "minor")`.
+/// When the version is already a pre-release of the next minor with
+/// patch 0 (`1.2.0-rc.1`), the suffix is simply dropped; otherwise
+/// minor grows by one and patch resets to zero. Any pre-release and
+/// build metadata is dropped. `1.2.3` becomes `1.3.0`; `1.2.0-rc.1`
+/// becomes `1.2.0`.
 pub fn Version::bump_minor(self : Version) -> Version {
-  Version::new(self.major, self.minor + 1, 0)
+  if self.patch == 0 && self.prerelease.length() > 0 {
+    Version::new(self.major, self.minor, 0)
+  } else {
+    Version::new(self.major, self.minor + 1, 0)
+  }
 }
 
 ///|
-/// The next patch release: the patch component grows by one, and any
-/// pre-release and build metadata is dropped. `1.2.3` becomes `1.2.4`;
-/// `1.2.3-rc.1` becomes `1.2.4`.
+/// The next patch release, following node-semver `inc(v, "patch")`.
+/// On a pre-release version the suffix is simply dropped and the core
+/// is kept (`1.2.3-rc.1` becomes `1.2.3`); on a release version patch
+/// grows by one (`1.2.3` becomes `1.2.4`). Any pre-release and build
+/// metadata is dropped.
 pub fn Version::bump_patch(self : Version) -> Version {
-  Version::new(self.major, self.minor, self.patch + 1)
+  if self.prerelease.length() > 0 {
+    Version::new(self.major, self.minor, self.patch)
+  } else {
+    Version::new(self.major, self.minor, self.patch + 1)
+  }
 }
 
 ///|
-/// The next pre-release, following npm `semver.inc(v, "prerelease")`.
-/// A version that already carries a pre-release keeps its core and
-/// increments the last numeric identifier: `1.2.3-rc.1` becomes
-/// `1.2.3-rc.2`, `1.2.3-alpha` becomes `1.2.3-alpha.1`, and
-/// `1.2.3-alpha.beta` becomes `1.2.3-alpha.beta.1`. A release version
-/// first moves to the next patch and is tagged `-0`: `1.2.3` becomes
-/// `1.2.4-0`. Build metadata is dropped.
+/// The next pre-release, following node-semver
+/// `inc(v, "prerelease")` exactly. A version that already carries a
+/// pre-release keeps its core and increments the right-most numeric
+/// identifier wherever it sits: `1.2.3-rc.1` becomes `1.2.3-rc.2` and
+/// `1.2.3-alpha.1.beta` becomes `1.2.3-alpha.2.beta`. When there is
+/// no numeric identifier, `0` is appended: `1.2.3-alpha` becomes
+/// `1.2.3-alpha.0` and `1.2.3-alpha.beta` becomes
+/// `1.2.3-alpha.beta.0`. A release version first moves to the next
+/// patch and is tagged `-0`: `1.2.3` becomes `1.2.4-0`. Build
+/// metadata is dropped.
 pub fn Version::bump_prerelease(self : Version) -> Version {
   if self.prerelease.length() == 0 {
     Version::{
@@ -210,58 +264,76 @@ pub fn Version::bump_prerelease(self : Version) -> Version {
       major: self.major,
       minor: self.minor,
       patch: self.patch,
-      prerelease: increment_last_numeric(self.prerelease),
+      prerelease: increment_rightmost_numeric(self.prerelease),
       build: [],
     }
   }
 }
 
 ///|
-/// The next pre-release carrying the tag `tag`, following npm
-/// `semver.inc(v, "prerelease", tag)`. When the current pre-release is
-/// already `<tag>.<number>` (e.g. `rc.1` for tag `"rc"`), the number
-/// grows by one and the core is kept. Otherwise the version moves to
-/// the next `<tag>.0`: a release version bumps its patch first
-/// (`1.2.3` becomes `1.2.4-rc.0`), while a version with a different
-/// pre-release keeps its core (`1.2.3-beta.1` becomes `1.2.3-rc.0`).
-/// `tag` must be a single valid pre-release identifier; anything else
-/// (empty, illegal characters, or a numeric identifier with a leading
-/// zero) is an `Err`. Build metadata is dropped.
+/// The next pre-release carrying the tag `tag`, following node-semver
+/// `inc(v, "prerelease", tag)`. The generic pre-release increment
+/// runs first — a release version moves to the next patch, an
+/// existing pre-release grows its right-most numeric identifier (or
+/// gains a trailing `0`) — and that result is kept only when it
+/// already starts with `tag` followed by a numeric identifier:
+/// `1.2.3-rc.1` with tag `"rc"` becomes `1.2.3-rc.2`, and
+/// `1.2.3-alpha.1.beta` with tag `"alpha"` becomes
+/// `1.2.3-alpha.2.beta`. Otherwise the pre-release is replaced by
+/// `<tag>.0` on the (possibly patch-bumped) core: `1.2.3` becomes
+/// `1.2.4-rc.0`, `1.2.3-beta.1` becomes `1.2.3-rc.0`, and `1.2.3-alpha`
+/// with tag `"alpha"` becomes `1.2.3-alpha.0`. `tag` may contain
+/// dots (`"alpha.beta"` turns `1.2.3` into `1.2.4-alpha.beta.0`);
+/// every dot-separated part must be a valid pre-release identifier —
+/// non-empty, ASCII alphanumerics and hyphens only, and no leading
+/// zero on numeric parts — anything else is an `Err`. Build metadata
+/// is dropped.
 pub fn Version::next_prerelease(
   self : Version,
   tag : String,
 ) -> Result[Version, String] {
-  match check_ids([tag], true) {
+  let tag_ids = split_str(tag, ".")
+  match check_ids(tag_ids, true) {
     Some(e) => return Err("invalid pre-release tag '" + tag + "': " + e)
     None => ()
   }
-  if self.prerelease.length() == 2 &&
-    self.prerelease[0] == tag &&
-    is_all_digits(self.prerelease[1]) {
-    return Ok(Version::{
-      major: self.major,
-      minor: self.minor,
-      patch: self.patch,
-      prerelease: [tag, increment_numeric_string(self.prerelease[1])],
-      build: [],
-    })
-  }
-  if self.prerelease.length() == 0 {
-    Ok(Version::{
-      major: self.major,
-      minor: self.minor,
-      patch: self.patch + 1,
-      prerelease: [tag, "0"],
-      build: [],
-    })
+  // node-semver runs the generic pre-release increment first: on a
+  // release version the core moves to the next patch tagged `-0`, on
+  // a pre-release version the right-most numeric identifier grows (or
+  // `0` is appended when there is none).
+  let (major, minor, patch, pre) = if self.prerelease.length() == 0 {
+    (self.major, self.minor, self.patch + 1, ["0"])
   } else {
-    Ok(Version::{
-      major: self.major,
-      minor: self.minor,
-      patch: self.patch,
-      prerelease: [tag, "0"],
-      build: [],
-    })
+    (
+      self.major,
+      self.minor,
+      self.patch,
+      increment_rightmost_numeric(self.prerelease),
+    )
+  }
+  // The tag rule (node-semver `pre` case): keep that result only when
+  // it already starts with `tag` and the identifier right after the
+  // tag is numeric; otherwise replace the pre-release with `<tag>.0`.
+  let mut keep = pre.length() > tag_ids.length()
+  if keep {
+    for i in 0..<tag_ids.length() {
+      if pre[i] != tag_ids[i] {
+        keep = false
+      }
+    }
+    if keep && !is_all_digits(pre[tag_ids.length()]) {
+      keep = false
+    }
+  }
+  if keep {
+    Ok(Version::{ major, minor, patch, prerelease: pre, build: [], })
+  } else {
+    let new_pre : Array[String] = []
+    for id in tag_ids {
+      new_pre.push(id)
+    }
+    new_pre.push("0")
+    Ok(Version::{ major, minor, patch, prerelease: new_pre, build: [], })
   }
 }
 
@@ -278,6 +350,6 @@ pub fn Version::bump_build(self : Version) -> Version {
     minor: self.minor,
     patch: self.patch,
     prerelease: self.prerelease,
-    build: increment_last_numeric(self.build),
+    build: increment_last_identifier(self.build),
   }
 }

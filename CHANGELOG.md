@@ -3,6 +3,54 @@
 All notable changes to `suncoke/semver` are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased — 2026-12-11（12 月第四次复审驳回后的第五轮修复）
+
+12 月第四次复审驳回理由：「预发布版本的递增结果与申报的 npm
+语义不符。bump.mbt 把 1.2.3-rc.1 做 patch 递增得到 1.2.4，把
+1.2.3-alpha 做 prerelease 递增得到 1.2.3-alpha.1；node-semver 对应
+结果是 1.2.3 和 1.2.3-alpha.0」。本次按评审要求对照
+node-semver 7.8.6 `inc()` 源码逐项审计全部 bump 函数：安装
+`semver@7.8.6` 到仓库外临时目录 /tmp/semver-oracle，用 11 个
+版本 × 8 种操作（major/minor/patch/prerelease/prerelease+tag
+rc/alpha/beta/0）共 88 格矩阵差分，修复前 22 处不一致、修复后
+88 格全部一致，另补探针（多段标签、纯数字串、无数字尾串等）
+亦与 node 一致。有效源码 1888 行，85 个测试全部通过。
+
+### Fixed
+
+- `bump_patch`：预发布版做 patch 只去掉预发布后缀、不进位
+  ——`1.2.3-rc.1` 的 patch 递增是 `1.2.3`（旧代码得 `1.2.4`，
+  即评审引用案例）。
+- `bump_major` / `bump_minor`：零边界捷径与 node 一致——
+  minor/patch 为 0 且带预发布时 major 只去后缀
+  （`1.0.0-rc.1` 的 major 递增是 `1.0.0`，`0.0.0-alpha` 是
+  `0.0.0`）；patch 为 0 且带预发布时 minor 同理
+  （`1.2.0-rc.1` 的 minor 递增是 `1.2.0`）。组件非零时行为
+  不变（`1.2.0-rc.1` 的 major 仍是 `2.0.0`）。
+- `bump_prerelease`：按最靠右数字标识符递增、无数字时追加
+  `0`——`1.2.3-alpha` 得 `1.2.3-alpha.0`（评审引用案例，旧代码
+  得 `alpha.1`）；`1.2.3-alpha.beta` 得 `1.2.3-alpha.beta.0`；
+  `1.2.3-alpha.1.beta` 得 `1.2.3-alpha.2.beta`（中段数字递增、
+  其后标识符不动）。纯数字串 `1.2.3-0` 得 `1.2.3-1`。
+- `next_prerelease(tag)`：与 node 带 tag 的 inc 对齐——先做
+  通用预发布递增，若现预发布以 tag 的各段为前缀且 tag 后紧跟
+  数字标识符则保留通用结果（如 `1.2.3-alpha.1.beta` + tag
+  `alpha` 得 `1.2.3-alpha.2.beta`；`rc.1` + `rc` 得 `rc.2`），
+  否则改为 tag 串加 `.0`（发布版 `1.2.3` + `alpha.beta` 得
+  `1.2.4-alpha.beta.0`）。node 允许的单个点分段标签（如
+  `1.2` → `1.2.4-1.2.0`）现接受，空段标签（`a..b`）、两端带点
+  与前导零数字段（`01`）仍拒绝。
+- `bump_build` 保持原标注语义（在 build 末尾追加或递增数字）
+  不变——node inc 无构建号递增概念，文档与代码注释现明确
+  标注「本库标注，非 node inc」，不再声称与 node 等价。
+
+### Added
+
+- 2 个回归测试（`bump_test.mbt`，以 `round5-` 开头），覆盖零
+  边界后缀去除与带 tag 保留通用递增；评审的两个引用案例已写入
+  对应测试。
+- README 与申报书新增 2 行第五轮输入输出语义表（第 34–35 行）。
+
 ## Unreleased — 2026-12-09（12 月第三次复审驳回后的第四轮修复）
 
 12 月第三次复审驳回理由：`range_ops.mbt` 的 `contains` 实现逐段

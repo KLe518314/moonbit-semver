@@ -31,10 +31,16 @@ MoonBit 核心库。
   交集会保持预发布准入规则——只有双方都接纳的预发布才会被接纳，
   例如 `>=1.2.3-alpha` 与 `>=1.0.0` 的交集是 `>=1.2.3`，而不是错误地
   继续接纳 `1.2.3-beta`。
-- **版本递增**：npm `semver.inc` 风格的 `bump_major` / `bump_minor` /
-  `bump_patch` / `bump_prerelease` / `next_prerelease(tag)` /
-  `bump_build`，以及带校验的构造 `with_prerelease` / `with_build` /
-  `Version::from_parts`。数字预发布标识按字符串递增，超长数字也不会溢出。
+- **版本递增**：与 node-semver 7.8.6 `inc()` 完全一致的
+  `bump_major` / `bump_minor` / `bump_patch` / `bump_prerelease` /
+  `next_prerelease(tag)`，以及带校验的构造 `with_prerelease` /
+  `with_build` / `Version::from_parts`。预发布版本递增时：patch 直接
+  去掉后缀（`1.2.3-rc.1` → `1.2.3`）、minor 在 `x.y.0-<pre>` 与 major
+  在 `x.0.0-<pre>` 同样只去后缀；无数字标识符时追加 `.0`
+  （`1.2.3-alpha` → `1.2.3-alpha.0`），有数字时递增最靠右的那个
+  （`1.2.3-alpha.1.beta` → `1.2.3-alpha.2.beta`）。`bump_build` 是本库
+  新增的标注递增（非 node `inc` 语义）。数字标识按字符串递增，
+  超长数字也不会溢出。
 - **比较补全**：`eq` / `ne` / `le` / `ge`、`compare_to`、`is_stable`、
   按优先级排序的 `Version::sort`。
 - **规范化渲染**：`Range::to_string` 把解析后的范围渲染回标准形式
@@ -108,7 +114,7 @@ MoonBit 核心库。
 | `Version::bump_major / bump_minor / bump_patch` | 递增并清掉后缀 |
 | `Version::bump_prerelease()` | npm 风格的预发布递增 |
 | `Version::next_prerelease(tag)` | 带标签的预发布递增 |
-| `Version::bump_build()` | 构建元数据递增 |
+| `Version::bump_build()` | 构建元数据递增（本库标注，非 node `inc`） |
 | `Version::with_prerelease / with_build` | 带校验的后缀替换 |
 | `Version::clear_prerelease / clear_build` | 清掉预发布 / 构建元数据 |
 | `Range::intersect / union` | 范围交集 / 并集 |
@@ -209,6 +215,8 @@ node-semver 预发布准入），姊妹项目 `suncoke/depsolve` 直接复用本
 | 31 | `2.0.0-alpha` 满足 `* \|\| =2.0.0-alpha`？ | 否（node 解析为 `*`） | 否 | **第四轮修复**：ANY 分支吸收整个并集，旧代码保留两分支、预发布从第二分支漏入；`>=0.0.0 \|\| =2.0.0-alpha`、`x \|\| =2.0.0-alpha` 同理 |
 | 32 | `2.0.0-alpha` 满足 `^1.0.0 \|\| =2.0.0-alpha`？满足 `>=1.0.0 \|\| =2.0.0-alpha`？ | 是；是 | 是；是 | 无 ANY 分支时各分支独立准入预发布；`2.0.0-alpha.1` 两者都不满足 |
 | 33 | 约束 `1.x.x` / `x.x.x` / `*.x` | 合法（`>=1.0.0 <2.0.0-0` / `*` / `*`） | 合法 | **第四轮修复**：通配符后通配符合法，旧代码拒绝；`1.x.3`、`x.2.3`、`1.2.x.x` 仍非法 |
+| 34 | `1.2.3-rc.1` 做 patch 递增 | `1.2.3`（只去后缀，不进位） | `1.2.3` | **第五轮修复**：旧代码得 `1.2.4`；`1.2.0-rc.1` 做 minor 得 `1.2.0`、`1.0.0-rc.1` 做 major 得 `1.0.0` 同理 |
+| 35 | `1.2.3-alpha` 做 prerelease 递增 | `1.2.3-alpha.0`（无数字时追加 `0`） | `1.2.3-alpha.0` | **第五轮修复**：旧代码得 `alpha.1`；`alpha.beta` 同理追加 `.0`，`alpha.1.beta` 递增最靠右数字得 `alpha.2.beta` |
 
 第三轮修复（2026-12-08）：复审指出 `>*` 被当成任意正式版、空子范围的
 包含判断与申报承诺不符，且组合约束 `^1.2.3 >=2.0.0-alpha` 会误收
@@ -258,18 +266,32 @@ node-semver 7.8.6 比对解析接受与否、满足性与判空，全部一致
 范围、6300 种比较器拼写，全部一致；新增 3 个回归测试
 （`round4-`）。
 
+第五轮修复（2026-12-11）：复审指出 bump 结果与申报的 npm 语义不符：
+`1.2.3-rc.1` 做 patch 递增旧代码得 `1.2.4`、`1.2.3-alpha` 做 prerelease
+递增旧代码得 `1.2.3-alpha.1`，node-semver 对应结果是 `1.2.3` 与
+`1.2.3-alpha.0`。根因是 bump 函数按朴素进位模型自写，未复刻
+node-semver `inc()` 的预发布捷径。现已按 `functions/inc.js` 与
+`classes/semver.js` 的 `inc('pre')` 逐项对齐：patch 对预发布版本只去
+后缀、minor 对 `x.y.0-<pre>` 与 major 对 `x.0.0-<pre>` 只去后缀、
+prerelease 递增最靠右的数字标识符（无数字时追加 `0`）、带 tag 时先通用
+递增再按「tag 为前缀且下一位为数字」判定保留（点分多段 tag 如
+`alpha.beta` 合法）。`bump_build` 不是 node `inc` 的一环，保持本库
+标注递增语义不变。差分矩阵 11 个版本 × 8 种操作（含带 tag）共 88 格
+与 node-semver 7.8.6 比对：修复前 22 处不一致，修复后全部一致；
+新增 2 个回归测试（`round5-`）。
+
 ## 测试
 
     moon test
 
-83 个测试全部通过，覆盖：解析合法/非法输入与边界情况、semver.org 第 11 条官方排序链、
+85 个测试全部通过，覆盖：解析合法/非法输入与边界情况、semver.org 第 11 条官方排序链、
 构建元数据忽略、`^`/`~`/通配/连字符/并集范围、预发布准入规则、
 `max_satisfying` / `min_satisfying`、范围规范化渲染的往返一致性、
 版本递增（含超长数字不溢出）、范围交集/并集/判空/包含（含仅预发布区间
 `>1.2.3 <1.2.4` 为空的边界情况）、校验构造与排序，以及内部辅助函数的白盒测试。
 
-有效 MoonBit 源码 1852 行（评审口径：非测试 `.mbt` 文件，去空行与 `//`
-注释行；`moon test` 通过 83 个测试）。
+有效 MoonBit 源码 1888 行（评审口径：非测试 `.mbt` 文件，去空行与 `//`
+注释行；`moon test` 通过 85 个测试）。
 
 ## English summary
 
@@ -279,7 +301,7 @@ ranges (caret, tilde, hyphen, wildcards, unions) with the pre-release
 admission rule, `max_satisfying` / `min_satisfying` resolution, range
 algebra (`intersect`, `union`, `is_empty`, `contains`), npm-style version
 bumping, and canonical range rendering. Zero dependencies. Run `moon test`
-(83 tests) and `moon run cmd/main` for a demo.
+(85 tests) and `moon run cmd/main` for a demo.
 
 ## License
 
