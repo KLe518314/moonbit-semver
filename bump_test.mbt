@@ -89,12 +89,41 @@ test "bump_prerelease on a release moves to next patch tagged -0" {
 }
 
 ///|
-test "bump_prerelease increments arbitrarily long numbers without overflow" {
+test "round6- bump_prerelease skips identifiers at or above MAX_SAFE_INTEGER" {
+  // node-semver numberifies only identifiers below
+  // Number.MAX_SAFE_INTEGER (9007199254740991); at or above it the
+  // identifier stays a string and inc appends 0 instead of
+  // incrementing (reviewer case).
   assert_eq(
     parse_or_abort("1.2.3-rc.99999999999999999999")
     .bump_prerelease()
     .to_string(),
-    "1.2.3-rc.100000000000000000000",
+    "1.2.3-rc.99999999999999999999.0",
+  )
+  assert_eq(
+    parse_or_abort("1.2.3-rc.9007199254740991").bump_prerelease().to_string(),
+    "1.2.3-rc.9007199254740991.0",
+  )
+  assert_eq(
+    parse_or_abort("1.2.3-rc.9007199254740990").bump_prerelease().to_string(),
+    "1.2.3-rc.9007199254740991",
+  )
+  // A skipped huge identifier does not stop the search: the
+  // right-most numberified identifier still grows.
+  assert_eq(
+    parse_or_abort("1.2.3-1.99999999999999999999").bump_prerelease().to_string(),
+    "1.2.3-2.99999999999999999999",
+  )
+  assert_eq(
+    parse_or_abort("1.2.3-alpha.99999999999999999999.beta")
+    .bump_prerelease()
+    .to_string(),
+    "1.2.3-alpha.99999999999999999999.beta.0",
+  )
+  // Same-tag next_prerelease keeps the generic increment.
+  assert_eq(
+    must_bump_prerelease(parse_or_abort("1.2.3-rc.99999999999999999999"), "rc").to_string(),
+    "1.2.3-rc.99999999999999999999.0",
   )
   assert_eq(
     parse_or_abort("1.2.3-rc.9").bump_prerelease().to_string(),

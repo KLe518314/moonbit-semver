@@ -10,21 +10,28 @@ test "is_all_digits" {
 }
 
 ///|
-test "compare_numeric_strings avoids overflow" {
+test "compare_numeric_strings follows node double conversion" {
   assert_eq(compare_numeric_strings("2", "11"), -1)
   assert_eq(compare_numeric_strings("11", "2"), 1)
   assert_eq(compare_numeric_strings("10", "10"), 0)
-  // Far beyond Int64 range: compared by length, then lexicographically.
+  assert_eq(compare_numeric_strings("0", "0"), 0)
+  assert_eq(compare_numeric_strings("0", "1"), -1)
+  // node-semver converts numeric identifiers with JavaScript
+  // `+id`, so values at or beyond 2^53 compare as IEEE-754
+  // doubles and lose integer precision.
+  assert_eq(compare_numeric_strings("9007199254740992", "9007199254740993"), 0)
+  assert_eq(compare_numeric_strings("9007199254740993", "9007199254740994"), -1)
   assert_eq(
     compare_numeric_strings("99999999999999999999", "100000000000000000000"),
-    -1,
+    0,
   )
   assert_eq(
     compare_numeric_strings(
       "123456789012345678901234567890", "123456789012345678901234567891",
     ),
-    -1,
+    0,
   )
+  assert_eq(compare_numeric_strings("99999999999999999999", "2"), 1)
 }
 
 ///|

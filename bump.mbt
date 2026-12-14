@@ -13,9 +13,11 @@
 // pre-release bump increments the right-most numeric identifier
 // wherever it sits (`alpha.1.beta` becomes `alpha.2.beta`) and
 // appends `0` when there is none (`alpha` becomes `alpha.0`); on a
-// release version it first moves to the next patch. Numeric
-// identifiers are incremented as digit strings, so arbitrarily long
-// numbers (e.g. `rc.99999999999999999999`) never overflow.
+// release version it first moves to the next patch. Following
+// node-semver's numberification, only identifiers below
+// `Number.MAX_SAFE_INTEGER` (9007199254740991) count as numeric
+// for the increment: `rc.99999999999999999999` is not incremented
+// and becomes `rc.99999999999999999999.0`.
 
 ///|
 /// Check one identifier list without joining it first. Returns an error
@@ -98,11 +100,32 @@ fn increment_last_identifier(ids : Array[String]) -> Array[String] {
 }
 
 ///|
-/// Copy `ids` and increment the right-most numeric identifier,
-/// wherever it sits (`alpha.1.beta` becomes `alpha.2.beta`, `rc.1`
-/// becomes `rc.2`); when no identifier is numeric, append `"0"`
-/// (`alpha` becomes `alpha.0`). An empty list becomes `["0"]`. This
-/// mirrors node-semver's `pre` increment.
+/// Whether `s` is a numeric identifier node-semver numberifies:
+/// all digits with value below `Number.MAX_SAFE_INTEGER`
+/// (9007199254740991). At or above that bound the identifier stays
+/// a string in node-semver, so `inc` skips it exactly like an
+/// alphanumeric identifier: `rc.9007199254740990` increments to
+/// `rc.9007199254740991`, but `rc.9007199254740991` and
+/// `rc.99999999999999999999` gain a trailing `.0` instead.
+fn is_numberified_numeric(s : String) -> Bool {
+  if !is_all_digits(s) {
+    return false
+  }
+  if s.length() != 16 {
+    return s.length() < 16
+  }
+  compare_ascii(s, "9007199254740991") < 0
+}
+
+///|
+/// Copy `ids` and increment the right-most numberified numeric
+/// identifier (see `is_numberified_numeric`), wherever it sits
+/// (`alpha.1.beta` becomes `alpha.2.beta`, `rc.1` becomes `rc.2`,
+/// `1.99999999999999999999` becomes `2.99999999999999999999`);
+/// when no identifier qualifies, append `"0"` (`alpha` becomes
+/// `alpha.0`, `rc.99999999999999999999` becomes
+/// `rc.99999999999999999999.0`). An empty list becomes `["0"]`.
+/// This mirrors node-semver's `pre` increment.
 fn increment_rightmost_numeric(ids : Array[String]) -> Array[String] {
   let out : Array[String] = []
   for id in ids {
@@ -114,7 +137,7 @@ fn increment_rightmost_numeric(ids : Array[String]) -> Array[String] {
   }
   let mut i = out.length() - 1
   while i >= 0 {
-    if is_all_digits(out[i]) {
+    if is_numberified_numeric(out[i]) {
       out[i] = increment_numeric_string(out[i])
       return out
     }
