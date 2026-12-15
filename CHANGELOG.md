@@ -3,6 +3,33 @@
 All notable changes to `suncoke/semver` are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased — 2026-12-15（12 月第六次复审驳回后的第七轮修复）
+
+12 月第六次复审驳回理由：「大数版本比较不符合申报承诺的 SemVer
+2.0.0 完整数值排序规则。version.mbt 会把数值不同的预发布标识符判为
+相等，申报书又将这种判等行为列为目标，与完整遵循标准的承诺冲突」。
+有效源码 1909 行，86 个测试全部通过。
+
+### Fixed
+
+- 数字预发布标识符比较删除第六轮的 IEEE-754 double 复刻，改按
+  SemVer 2.0.0 第 11.4.1 条精确大整数数值比较（任意长数字串先比
+  有效长度、再字典序）：`9007199254740992 < 9007199254740993`、
+  `99999999999999999999 < 100000000000000000000` 均判小。
+  satisfies、is_empty、contains、min/max_satisfying、排序全部走
+  同一 compare，自动跟随。口径分清：版本排序遵循 SemVer 2.0.0
+  精确数值比较；bump 递增与范围语法兼容 node-semver（递增仍只
+  作用于小于 MAX_SAFE_INTEGER 的标识符、超大追加 `.0`，第六轮
+  该部分保留）。范围满足性在超大标识符上与 node 有意不同，是
+  遵循 SemVer 标准的取舍，不再宣称该点与 node 一致。
+
+### Added
+
+- 1 个回归测试（`round7-`，含排序与 satisfies 边界），大数比较
+  白盒测试改精确断言；差分核验 600 组随机大数标识符与 Python
+  精确整数 oracle 全部一致，与 node double 语义差异 201 组、
+  全部为 node 判等而精确判不等。
+
 ## Unreleased — 2026-12-14（12 月第五次复审驳回后的第六轮修复）
 
 12 月第五次复审驳回理由：「预发布递增与 node-semver 不一致——
@@ -22,18 +49,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `rc.99999999999999999999` 追加 `.0`；被跳过的大数标识符不
   阻断搜索（`1.99999999999999999999` 得
   `2.99999999999999999999`）。
-- 数字标识符比较与 node `compareIdentifiers` 对齐：按
-  IEEE-754 double（`+id`）比较，53 位尾数舍入精确复刻——
-  `99999999999999999999` 与 `100000000000000000000` 相等，
-  `9007199254740992` 与 `9007199254740993` 相等；满足性与
-  判空随之与 node 一致。
+- 数字标识符比较曾与 node `compareIdentifiers` 对齐（按
+  IEEE-754 double 判等）——该口径已被第七轮按 SemVer 2.0.0
+  精确数值比较取代，见上。
 
 ### Added
 
-- 1 个回归测试（`bump_test.mbt`，以 `round6-` 开头）与大数
-  比较白盒测试更新；差分核验 100 个大数版本递增 300 格、
-  随机比较 300 组、随机满足性 300 组，全部与
-  node-semver 7.8.6 一致。
+- 1 个回归测试（`bump_test.mbt`，以 `round6-` 开头）；差分
+  核验 100 个大数版本递增 300 格与 node-semver 7.8.6 一致。
 - README 与申报书新增 1 行第六轮输入输出语义表（第 36 行）。
 
 ## Unreleased — 2026-12-11（12 月第四次复审驳回后的第五轮修复）

@@ -10,28 +10,49 @@ test "is_all_digits" {
 }
 
 ///|
-test "compare_numeric_strings follows node double conversion" {
+test "round7- compare_numeric_strings is exact beyond 2^53" {
   assert_eq(compare_numeric_strings("2", "11"), -1)
   assert_eq(compare_numeric_strings("11", "2"), 1)
   assert_eq(compare_numeric_strings("10", "10"), 0)
   assert_eq(compare_numeric_strings("0", "0"), 0)
   assert_eq(compare_numeric_strings("0", "1"), -1)
-  // node-semver converts numeric identifiers with JavaScript
-  // `+id`, so values at or beyond 2^53 compare as IEEE-754
-  // doubles and lose integer precision.
-  assert_eq(compare_numeric_strings("9007199254740992", "9007199254740993"), 0)
+  // SemVer 2.0.0 item 11.4.1: numeric identifiers compare by
+  // exact integer value, however long they are. These pairs
+  // collapse to one IEEE-754 double (node-semver judges them
+  // equal); here the smaller number must judge smaller.
+  assert_eq(compare_numeric_strings("9007199254740992", "9007199254740993"), -1)
+  assert_eq(compare_numeric_strings("9007199254740993", "9007199254740992"), 1)
   assert_eq(compare_numeric_strings("9007199254740993", "9007199254740994"), -1)
   assert_eq(
     compare_numeric_strings("99999999999999999999", "100000000000000000000"),
-    0,
+    -1,
+  )
+  assert_eq(
+    compare_numeric_strings("100000000000000000000", "99999999999999999999"),
+    1,
   )
   assert_eq(
     compare_numeric_strings(
       "123456789012345678901234567890", "123456789012345678901234567891",
     ),
+    -1,
+  )
+  assert_eq(
+    compare_numeric_strings(
+      "123456789012345678901234567890", "123456789012345678901234567890",
+    ),
     0,
   )
   assert_eq(compare_numeric_strings("99999999999999999999", "2"), 1)
+  assert_eq(compare_numeric_strings("2", "99999999999999999999"), -1)
+  // Length decides before lexicographic order, and a long run of
+  // nines still loses to the next power of ten.
+  assert_eq(
+    compare_numeric_strings(
+      "999999999999999999999999999", "1000000000000000000000000000",
+    ),
+    -1,
+  )
 }
 
 ///|

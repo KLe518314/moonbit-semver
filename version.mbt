@@ -292,132 +292,43 @@ fn compare_ascii(a : String, b : String) -> Int32 {
 }
 
 ///|
-/// The IEEE-754 double value of a digit string, as an exact
-/// `(bit_length, mantissa)` key: `mantissa` holds the value rounded
-/// to 53 significant bits (round-to-nearest, ties to even), scaled
-/// so its top bit is bit 52, and `bit_length` is the position of
-/// the highest set bit before scaling. Zero is `(0, 0)`; values
-/// that overflow to Infinity share the key `(9999, 0)`. Comparing
-/// keys lexicographically compares the doubles, without ever
-/// materialising a float. This mirrors node-semver's
-/// `compareIdentifiers`, which converts numeric identifiers with
-/// JavaScript `+id`: `99999999999999999999` and
-/// `100000000000000000000` both become `1e20` and compare equal.
-fn numeric_id_double_key(s : String) -> (Int32, Int64) {
-  // Binary representation, least significant bit first, by repeated
-  // halving of the decimal digit array.
-  let mut digits : Array[Int32] = []
-  for c in s {
-    digits.push(c.to_int() - '0'.to_int())
-  }
-  let bits : Array[Int32] = []
-  let mut nonzero = false
-  for d in digits {
-    if d != 0 {
-      nonzero = true
-    }
-  }
-  while nonzero {
-    let next : Array[Int32] = []
-    let mut rem = 0
-    for d in digits {
-      let cur = rem * 10 + d
-      next.push(cur / 2)
-      rem = cur % 2
-    }
-    bits.push(rem)
-    // Strip leading zeroes; an all-zero array ends the loop.
-    let mut start = 0
-    while start < next.length() && next[start] == 0 {
-      start = start + 1
-    }
-    digits = []
-    nonzero = false
-    for i in start..<next.length() {
-      digits.push(next[i])
-      if next[i] != 0 {
-        nonzero = true
-      }
-    }
-  }
-  let bit_length = bits.length()
-  if bit_length == 0 {
-    return (0, 0L)
-  }
-  if bit_length <= 53 {
-    let mut mantissa = 0L
-    let mut i = bit_length - 1
-    while i >= 0 {
-      mantissa = mantissa * 2L + bits[i].to_int64()
-      i = i - 1
-    }
-    // Normalise so the top bit sits at bit 52.
-    let mut shift = 53 - bit_length
-    while shift > 0 {
-      mantissa = mantissa * 2L
-      shift = shift - 1
-    }
-    return (bit_length, mantissa)
-  }
-  // Keep the top 53 bits; the highest dropped bit is the round bit
-  // and any set bit below it is sticky.
-  let drop = bit_length - 53
-  let mut mantissa = 0L
-  let mut i = bit_length - 1
-  while i >= drop {
-    mantissa = mantissa * 2L + bits[i].to_int64()
-    i = i - 1
-  }
-  let round_bit = bits[drop - 1] == 1
-  let mut sticky = false
-  let mut j = 0
-  while j < drop - 1 {
-    if bits[j] == 1 {
-      sticky = true
-    }
-    j = j + 1
-  }
-  let mut length = bit_length
-  if round_bit && (sticky || mantissa % 2L == 1L) {
-    mantissa = mantissa + 1L
-    if mantissa == 9007199254740992L {
-      // Rounded up out of 53 bits: renormalise one exponent higher.
-      mantissa = mantissa / 2L
-      length = length + 1
-    }
-  }
-  if length > 1024 {
-    // Beyond the largest finite double: JavaScript `+id` is
-    // Infinity, and every such identifier compares equal.
-    return (9999, 0L)
-  }
-  (length, mantissa)
-}
-
-///|
-/// Compare two numeric identifiers the way node-semver's
-/// `compareIdentifiers` does: both sides convert to IEEE-754
-/// doubles (`+id`) and the doubles compare. Ordinary identifiers
-/// compare by exact numeric value; identifiers at or beyond
-/// 2^53 lose integer precision, so `9007199254740992` and
-/// `9007199254740993` compare equal, as do
-/// `99999999999999999999` and `100000000000000000000`.
+/// Compare two numeric identifiers by exact integer value, as
+/// SemVer 2.0.0 item 11.4.1 requires: identifiers consisting of
+/// only digits are compared numerically, with no upper bound on
+/// their length. The comparison is exact for arbitrarily long
+/// digit strings: after ignoring leading zeroes (the parser
+/// already rejects them in pre-release identifiers, item 9, but
+/// this helper stays total), the longer string is the larger
+/// number, and equal-length strings compare lexicographically.
+/// In particular `9007199254740992 < 9007199254740993` and
+/// `99999999999999999999 < 100000000000000000000`, even though
+/// both pairs collapse to the same IEEE-754 double. This is a
+/// deliberate divergence from node-semver, whose
+/// `compareIdentifiers` converts with JavaScript `+id` and so
+/// judges those pairs equal; version ordering here follows the
+/// SemVer standard exactly. (The `bump` increment keeps
+/// node-semver's `Number.MAX_SAFE_INTEGER` behaviour instead;
+/// see `is_numberified_numeric` in bump.mbt.)
 fn compare_numeric_strings(a : String, b : String) -> Int32 {
-  let (a_length, a_mantissa) = numeric_id_double_key(a)
-  let (b_length, b_mantissa) = numeric_id_double_key(b)
-  if a_length != b_length {
-    if a_length < b_length {
-      return -1
+  let mut ai = 0
+  while ai < a.length() && a[ai] == '0' {
+    ai = ai + 1
+  }
+  let mut bi = 0
+  while bi < b.length() && b[bi] == '0' {
+    bi = bi + 1
+  }
+  let a_len = a.length() - ai
+  let b_len = b.length() - bi
+  if a_len != b_len {
+    return if a_len < b_len { -1 } else { 1 }
+  }
+  for i in 0..<a_len {
+    if a[ai + i] != b[bi + i] {
+      return if a[ai + i] < b[bi + i] { -1 } else { 1 }
     }
-    return 1
   }
-  if a_mantissa == b_mantissa {
-    0
-  } else if a_mantissa < b_mantissa {
-    -1
-  } else {
-    1
-  }
+  0
 }
 
 ///|

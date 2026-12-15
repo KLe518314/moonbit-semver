@@ -264,3 +264,58 @@ test "range renders back to a canonical string" {
     assert_eq(r, r2)
   }
 }
+
+///|
+test "round7- big numeric identifiers order exactly (SemVer 11.4.1)" {
+  // Pairs that collapse to one IEEE-754 double must still order
+  // by exact integer value.
+  assert_true(
+    @semver.compare(
+      must_parse("1.0.0-rc.9007199254740992"),
+      must_parse("1.0.0-rc.9007199254740993"),
+    ) <
+    0,
+  )
+  assert_true(
+    @semver.compare(
+      must_parse("1.0.0-rc.99999999999999999999"),
+      must_parse("1.0.0-rc.100000000000000000000"),
+    ) <
+    0,
+  )
+  assert_true(
+    !must_parse("1.0.0-rc.9007199254740992").eq(
+      must_parse("1.0.0-rc.9007199254740993"),
+    ),
+  )
+  // Sorting follows the exact order, not double equality.
+  let sorted = @semver.Version::sort([
+    must_parse("1.0.0-rc.100000000000000000000"),
+    must_parse("1.0.0-rc.9007199254740993"),
+    must_parse("1.0.0-rc.99999999999999999999"),
+    must_parse("1.0.0-rc.9007199254740992"),
+  ])
+  assert_eq(sorted[0].to_string(), "1.0.0-rc.9007199254740992")
+  assert_eq(sorted[1].to_string(), "1.0.0-rc.9007199254740993")
+  assert_eq(sorted[2].to_string(), "1.0.0-rc.99999999999999999999")
+  assert_eq(sorted[3].to_string(), "1.0.0-rc.100000000000000000000")
+  // Range satisfaction uses the same exact comparison at the
+  // boundary: the smaller identifier does not meet a lower bound
+  // set at the larger one, and vice versa.
+  assert_true(
+    !must_check("1.0.0-rc.9007199254740992", ">=1.0.0-rc.9007199254740993"),
+  )
+  assert_true(
+    must_check("1.0.0-rc.9007199254740993", ">=1.0.0-rc.9007199254740993"),
+  )
+  assert_true(
+    must_check(
+      "1.0.0-rc.99999999999999999999", "<1.0.0-rc.100000000000000000000",
+    ),
+  )
+  assert_true(
+    !must_check(
+      "1.0.0-rc.100000000000000000000", "<1.0.0-rc.100000000000000000000",
+    ),
+  )
+}
